@@ -15,37 +15,59 @@
 
 ---
 
-## ✨ 已实现功能
+## 📱 目标设备与适配环境
 
-### 1. 原生桌面无损注入
-- 基于 **Zygisk Next API v4 + HyperOS Runtime API v1**，在 `hyos_spawner` 的 `onAppSpecialized` 阶段精准命中 `com.miui.home`。
-- 直接作用于系统桌面 Flutter AOT（`libapp.so`），保留原生手势、小组件、文件夹与最近任务动画。
-- **多版本自适应**：内置特征指纹与偏移配置，支持 `com.miui.home` **`8.01.02.8604 / 9259`** 与 **`8.01.03.308`**。
+| 项目 | 实测规格 / 版本 |
+|---|---|
+| **目标机型** | **REDMI K Pad 2**（型号 `26048RP6AC`，代号 `yili`） |
+| **屏幕参数** | 横屏 `3008 × 1880` / 竖屏 `1880 × 3008`，`403 ppi`（逻辑换算约 `1 dp ≈ 2.871 px`） |
+| **系统版本** | `HyperOS 4.0.4.0.XAKCNXM.D02` · `Android 16`（SDK 36）· 内核 `6.12.69-android16` |
+| **Root 与注入** | `SukiSU v3.0.0 (LKM)` + `NyaZygisk v2.5`（Zygisk Next API v4 + HyperOS Runtime API v1） |
+| **适配桌面版本** | `com.miui.home` **`RELEASE-8.01.02.8604 / 9259`** 与 **`RELEASE-8.01.03.308`** |
 
-### 2. 横竖屏双形态布局重构（对齐 iPadOS）
-通过接管 `CellLayout._buildChildren` 与 `GridController._onActiveGridConfigChanged`，实现横竖屏独立排版：
+---
 
-| 参数项 | 横屏（6×5，iPadOS 风格） | 竖屏（4×6，对齐 iPad mini 7） |
-|---|---|---|
-| **网格行列** | `6 列 × 5 行` | `4 列 × 6 行` |
-| **单元格宽高** (`cellw` × `cellh`) | `135.0 × 98.5 dp` | `123.3 × 129.5 dp` |
-| **水平外边距** (`cellpad`) | `115.0 dp` | `81.07 dp` |
-| **图标尺寸** (`iconsize`) | `58.0 dp` | `56.0 dp` |
-| **图标顶部偏移** (`icontop`) | `20.25 dp` | `36.75 dp` |
-| **首行顶部间距** (`toppad`) | 原厂 `+10.8 dp` | `76.5 dp` |
-| **Dock 底边距** (`dockmargin`) | `0 dp` | — |
+## 🎨 已实现外观与 iPadOS 对照
 
-### 3. 防重叠与旋转写库保护
-- **原生 6×5 模型补丁**：通过 `PadRowColHandler` / `PhoneRowColHandler` 静态补丁，将横屏模型原生识别为 `6×5`。
-- **防错乱保护**：补丁 `GridOccupancyController.onOrientationChanged`，默认禁用横竖屏切换时的 `6×5 ↔ 4×6` 写库重排，彻底避免切换方向后图标重叠或被 4 列逻辑写坏数据库。
+通过接管原生桌面 `CellLayout._buildChildren` 与 `GridController._onActiveGridConfigChanged`，在保留 HyperOS 动画与系统手势的前提下，使横竖屏布局向 iPadOS / iPad mini 7 看齐：
 
-### 4. 视觉细节统一
-- **页面指示器间距**：`padIndicatorSpacing` 固定为 `3.0 dp`。
-- **桌面标签排版**：统一字号 `12.0 dp`、字重 `w600 Semibold`（`fontFamily=MiSans`）。
-- **文件夹图标一致性**：协同加载 `libHyperCeilerNative.so` 引擎，确保文件夹内缩略图标与桌面图标尺寸保持一致。
+### 1. 横屏外观对照（`3008 × 1880`，iPadOS 6×5 风格）
 
-### 5. 运行时属性热调
-无需重新编译，所有核心布局参数均支持通过 `setprop debug.kpad.*` 实时覆盖调试，或随时一键关闭还原。
+| 视觉项 | HyperOS 原厂 (`6×4`) | 本模块已实现 (`6×5` iPadOS 风格) | 观感与对齐效果 |
+|---|---|---|---|
+| **网格行列** | `6 列 × 4 行` | **`6 列 × 5 行`** | 从 4 行提升至 iPadOS 高密度 5 行排布 |
+| **单元格宽** (`cellw`) | `125.04 dp` (`359 px`) | **`135.0 dp`** (`≈388 px`) | 适度放宽单格占位，图标横向呼吸感更好 |
+| **水平外边距** (`cellpad`) | `149.08 dp` (`428 px`) | **`115.0 dp`** (`≈330 px`) | 收窄两侧大留白，扩大主网格区占比 |
+| **单元格高** (`cellh`) | `125.04 dp` (`359 px`) | **`98.5 dp`** (`≈283 px`) | 紧凑行高，完整容纳 5 行图标而不裁切 |
+| **图标尺寸** (`iconsize`) | `≈58.07 dp` (`≈167 px`) | **`58.0 dp`** | 图标与文件夹缩略图大小统一 |
+| **图标顶部偏移** (`icontop`) | `33.48 dp`（文件夹固定偏低） | **`20.25 dp`** (`(cellh - iconsize)/2`) | 文件夹与普通图标严格水平居中平齐 |
+| **首行顶部偏移** (`toppad`) | 原厂基线 | **原厂 `+10.8 dp`** | 下移首行，平衡顶部与底部视觉重心 |
+| **页面指示器间距** (`indspace`) | 原厂默认 | **`3.0 dp`** | 贴近 Dock 与网格底部，减少空隙 |
+| **Dock 底边距** (`dockmargin`) | 原厂默认 | **`0 dp`** | 让 Dock 贴合屏幕底部，接近 iPadOS Dock 位置 |
+| **图标标签排版** | `14.0 dp` / 默认字重 | **`12.0 dp` / `w600 Semibold` (`MiSans`)** | 配合 [kpad-ios-fonts](https://github.com/MakeHyperLikeIos/kpad-ios-fonts) 呈经典苹方 Semibold / SF Pro Text 效果 |
+
+### 2. 竖屏外观对照（`1880 × 3008`，对齐 iPad mini 7 `4×6`）
+
+| 视觉项 | HyperOS 原厂 (`4×6`) | 本模块已实现 (`4×6` 对齐 iPad mini 7) | 说明 |
+|---|---|---|---|
+| **网格行列** | `4 列 × 6 行` | **`4 列 × 6 行`** | 保持 4×6 结构，按真机 iPad mini 7 比例重算间距 |
+| **单元格宽** (`pcellw`) | `125.04 dp` (`359 px`) | **`123.3 dp`** | 匹配 iPad mini 7 竖屏横向比例 |
+| **水平外边距** (`pcellpad`) | `≈77.7 dp` (`223 px`) | **`81.07 dp`** | 微调左右留白，使 4 列居中更匀称 |
+| **单元格高** (`pcellh`) | `125.04 dp` (`359 px`) | **`129.5 dp`** | 纵向排布更舒展 |
+| **图标尺寸** (`piconsize`) | `≈58.07 dp` | **`56.0 dp`** | 竖屏图标略微收敛，避免拥挤 |
+| **图标顶部偏移** (`picontop`) | 原厂默认 | **`36.75 dp`** (`(pcellh - piconsize)/2`) | 文件夹与图标垂直居中对齐 |
+| **首行顶部偏移** (`ptoppad`) | `≈117.7 dp` (`338 px`) | **`76.5 dp`** | 减少竖屏顶部大面积空白 |
+
+---
+
+## ✨ 其他核心已实现功能
+
+- **原生桌面无损注入**：基于 Zygisk Next API v4 + HyperOS Runtime API v1，在 `hyos_spawner` 的 `onAppSpecialized` 阶段命中 `com.miui.home`（Flutter AOT `libapp.so`），完整保留原厂流畅度、手势与最近任务。
+- **防重叠与旋转写库保护**：
+  - `PadRowColHandler` / `PhoneRowColHandler` 静态补丁将横屏模型原生识别为 `6×5`。
+  - `GridOccupancyController.onOrientationChanged` 补丁默认禁用 `6×5 ↔ 4×6` 写库重排，防止横竖屏切换后图标重叠或被 4 列逻辑写坏数据库。
+- **文件夹视图一致性**：协同加载 `libHyperCeilerNative.so` 引擎，确保打开或渲染文件夹时图标尺寸与桌面保持一致。
+- **运行时属性热调**：所有核心参数支持通过 `setprop debug.kpad.*` 实时覆盖调试，或随时一键关闭回退原厂。
 
 ---
 
