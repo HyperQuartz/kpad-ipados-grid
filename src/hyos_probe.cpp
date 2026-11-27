@@ -2,10 +2,17 @@
 // Loaded via Zygisk Next + HyperOS Runtime API v1 inside com.miui.home.
 //
 // Applies:
-//   - Landscape 6x5 (cellw 135, cellpad 115, cellh 98.5, iconsize 58.0,
-//     icontop 20.25, toppad +10.8, dockmargin 0.0, indspace 3.0 dp)
+//   - Landscape 6x5 (cellw 135, cellpad 119.27, cellh 98.5, iconsize 60.7,
+//     icontop 18.9, toppad +10.8, dockicon 58.0, indspace 3.0 dp)
 //   - Portrait 4x6 aligned to iPad mini 7 (cellw 123.3, cellpad 81.07,
-//     cellh 129.5, iconsize 56.0, icontop 36.75, toppad 76.5 dp)
+//     cellh 129.5, iconsize 56.0, icontop 36.75, toppad 76.5, pdockicon 56.0 dp)
+//   - Icon size: home app icons are sized by the snapshot ShortcutConfigManager
+//     takes in initConfig (launcherIconWidth/Height), the icon decoder reads
+//     the live IconConfig.iconSize, so the icon size is spliced at the
+//     initConfig read and written to both (6 columns -> landscape iconsize,
+//     4 columns -> portrait piconsize), with GridConfig.dockHeightPx synced.
+//     Dock icon reads via HotSeatsConstants2._dockGridConfig are decoupled to
+//     dockicon / pdockicon. debug.kpad.iconsnap=0 disables snapshot splice.
 //   - Label typography (12.0 dp, w600 Semibold, fontFamily=MiSans)
 //   - Disables GridOccupancyController.onOrientationChanged DB reflow when rows>=5
 //     so 6x5 <-> 4x6 rotation never corrupts launcher_rotatable6x5.db.
@@ -241,7 +248,7 @@ void notify_engine_libapp_loaded() {
 constexpr uint32_t kNop = 0xD503201Fu;
 constexpr uint32_t kDartPrologueWord = 0xa9bf79fdu;
 
-uintptr_t g_cloned_pages[64] = {};
+uintptr_t g_cloned_pages[128] = {};
 int g_cloned_count = 0;
 
 void sync_icache(void *start, size_t len) {
@@ -313,7 +320,7 @@ bool clone_page_write(uintptr_t addr, const void *src, size_t len) {
         return false;
     }
     sync_icache(reinterpret_cast<void *>(page), 0x1000);
-    if (g_cloned_count < 64) g_cloned_pages[g_cloned_count++] = page;
+    if (g_cloned_count < 128) g_cloned_pages[g_cloned_count++] = page;
     return true;
 }
 
@@ -377,8 +384,17 @@ __attribute__((visibility("hidden"))) int g_icon_en = 0;
 __attribute__((visibility("hidden"))) uint64_t g_icon_bits = 0;
 __attribute__((visibility("hidden"))) int g_icontop_en = 0;
 __attribute__((visibility("hidden"))) uint64_t g_icontop_bits = 0;
-__attribute__((visibility("hidden"))) int g_dockmargin_en = 0;
-__attribute__((visibility("hidden"))) uint64_t g_dockmargin_bits = 0;
+__attribute__((visibility("hidden"))) int g_dockh_en = 0;
+__attribute__((visibility("hidden"))) uint64_t g_dockh_bits = 0;
+__attribute__((visibility("hidden"))) int g_p_dockh_en = 0;
+__attribute__((visibility("hidden"))) uint64_t g_p_dockh_bits = 0;
+
+__attribute__((visibility("hidden"))) int g_dockicon_en = 0;
+__attribute__((visibility("hidden"))) uint64_t g_dockicon_bits = 0;
+__attribute__((visibility("hidden"))) int g_p_dockicon_en = 0;
+__attribute__((visibility("hidden"))) uint64_t g_p_dockicon_bits = 0;
+__attribute__((visibility("hidden"))) unsigned long long g_dockicon_sites = 0;
+__attribute__((visibility("hidden"))) unsigned long long g_dockicon_hits = 0;
 __attribute__((visibility("hidden"))) unsigned long long g_cfg_patches = 0;
 
 // 80.0 dp: admits both stock 6x5 (~100.03 dp), 6x4 (~125.04 dp), and 4x6 (~125.04 dp),
@@ -397,6 +413,14 @@ __attribute__((visibility("hidden"))) uint64_t g_p_icon_bits = 0;
 __attribute__((visibility("hidden"))) int g_p_icontop_en = 0;
 __attribute__((visibility("hidden"))) uint64_t g_p_icontop_bits = 0;
 __attribute__((visibility("hidden"))) unsigned long long g_p_patches = 0;
+
+// Icon size snapshot splice state (ShortcutConfigManager.initConfig)
+__attribute__((visibility("hidden"))) int g_snap_en = 0;
+__attribute__((visibility("hidden"))) int g_snap_live_en = 1;
+__attribute__((visibility("hidden"))) uintptr_t g_snap_resume = 0;
+__attribute__((visibility("hidden"))) unsigned long long g_snap_hits = 0;
+__attribute__((visibility("hidden"))) unsigned long long g_snap_applied = 0;
+__attribute__((visibility("hidden"))) double g_snap_last = 0;
 
 // Top padding splice state
 __attribute__((visibility("hidden"))) int g_toppad_en = 0;
@@ -419,6 +443,9 @@ __attribute__((visibility("hidden"))) unsigned long long g_labelsz_applied = 0;
 __attribute__((visibility("hidden"))) double g_labelsz_last = 0;
 
 __attribute__((visibility("hidden"))) void hc_build_children_entry();
+__attribute__((visibility("hidden"))) void hc_snap_entry();
+__attribute__((visibility("hidden"))) void hc_dock_d0_entry();
+__attribute__((visibility("hidden"))) void hc_dock_d1_entry();
 __attribute__((visibility("hidden"))) void hc_toppad_entry();
 __attribute__((visibility("hidden"))) void hc_labelsz_h_entry();
 __attribute__((visibility("hidden"))) void hc_labelsz_c_entry();
@@ -488,7 +515,7 @@ __asm__(
     "  adrp x9, g_cfg_pad_en\n"
     "  add x9, x9, :lo12:g_cfg_pad_en\n"
     "  ldr w9, [x9]\n"
-    "  cbz w9, 4f\n"
+    "  cbz w9, 3f\n"
     "  adrp x9, g_cfg_pad_bits\n"
     "  add x9, x9, :lo12:g_cfg_pad_bits\n"
     "  ldr d0, [x9]\n"
@@ -498,18 +525,9 @@ __asm__(
     "  b.ge 5f\n"
     "  fneg d1, d0\n"
     "  stur d1, [x16, #0x17]\n"
-    "  b 4f\n"
+    "  b 3f\n"
     "5:\n"
     "  stur d0, [x16, #0x17]\n"
-    "4:\n"
-    "  adrp x9, g_dockmargin_en\n"
-    "  add x9, x9, :lo12:g_dockmargin_en\n"
-    "  ldr w9, [x9]\n"
-    "  cbz w9, 3f\n"
-    "  adrp x9, g_dockmargin_bits\n"
-    "  add x9, x9, :lo12:g_dockmargin_bits\n"
-    "  ldr d0, [x9]\n"
-    "  stur d0, [x16, #0x1f]\n"
     "3:\n"
     "  adrp x9, g_icon_en\n"
     "  add x9, x9, :lo12:g_icon_en\n"
@@ -520,6 +538,15 @@ __asm__(
     "  ldr d0, [x9]\n"
     "  stur d0, [x3, #0x77]\n"
     "6:\n"
+    "  adrp x9, g_dockh_en\n"
+    "  add x9, x9, :lo12:g_dockh_en\n"
+    "  ldr w9, [x9]\n"
+    "  cbz w9, 61f\n"
+    "  adrp x9, g_dockh_bits\n"
+    "  add x9, x9, :lo12:g_dockh_bits\n"
+    "  ldr d0, [x9]\n"
+    "  stur d0, [x3, #0x4b]\n"
+    "61:\n"
     "  ldur w16, [x3, #0x6b]\n"
     "  add x16, x16, x28, lsl #32\n"
     "  cmp x16, #0x10000\n"
@@ -599,6 +626,15 @@ __asm__(
     "  ldr d0, [x9]\n"
     "  stur d0, [x3, #0x77]\n"
     "75:\n"
+    "  adrp x9, g_p_dockh_en\n"
+    "  add x9, x9, :lo12:g_p_dockh_en\n"
+    "  ldr w9, [x9]\n"
+    "  cbz w9, 751f\n"
+    "  adrp x9, g_p_dockh_bits\n"
+    "  add x9, x9, :lo12:g_p_dockh_bits\n"
+    "  ldr d0, [x9]\n"
+    "  stur d0, [x3, #0x4b]\n"
+    "751:\n"
     "  ldur w16, [x3, #0x6b]\n"
     "  add x16, x16, x28, lsl #32\n"
     "  cmp x16, #0x10000\n"
@@ -636,6 +672,236 @@ __asm__(
     "  add x16, x16, :lo12:g_build_children_orig\n"
     "  ldr x16, [x16]\n"
     "  br x16\n"
+
+    // --- Icon size snapshot splice (ShortcutConfigManager.initConfig) ---
+    // x0 = live GridConfig. The four displaced words load IconConfig.iconSize
+    // (+0x6b -> +0x17) into d0 and spill it to the frame slot that initConfig
+    // snapshots as launcherIconWidth/Height. The stub replays them, swaps the
+    // module's icon size into d0 and into the live IconConfig / GridConfig
+    // (6 columns -> landscape, 4 columns -> portrait), then tail-jumps to the
+    // resume word. No calls, no allocation, x0 is preserved.
+    ".p2align 4\n"
+    ".global hc_snap_entry\n"
+    "hc_snap_entry:\n"
+    "  ldur w1, [x0, #0x6b]\n"
+    "  add x1, x1, x28, lsl #32\n"
+    "  ldur d0, [x1, #0x17]\n"
+    "  stp x9, x10, [x15, #-16]!\n"
+    "  mrs x9, nzcv\n"
+    "  stp x9, x11, [x15, #-16]!\n"
+    "  stp q1, q2, [x15, #-32]!\n"
+    "  adrp x9, g_snap_hits\n"
+    "  add x9, x9, :lo12:g_snap_hits\n"
+    "  ldr x10, [x9]\n"
+    "  add x10, x10, #1\n"
+    "  str x10, [x9]\n"
+    "  adrp x9, g_snap_last\n"
+    "  add x9, x9, :lo12:g_snap_last\n"
+    "  str d0, [x9]\n"
+    "  adrp x9, g_snap_en\n"
+    "  add x9, x9, :lo12:g_snap_en\n"
+    "  ldr w9, [x9]\n"
+    "  cbz w9, 9f\n"
+    "  cmp x0, #0x10000\n"
+    "  b.lo 9f\n"
+    "  cmp x1, #0x10000\n"
+    "  b.lo 9f\n"
+    "  fmov d1, #20.0\n"
+    "  fcmp d0, d1\n"
+    "  b.le 9f\n"
+    "  mov x9, #0x405e\n"  // 120.0 is outside the fmov immediate range
+    "  lsl x9, x9, #48\n"
+    "  fmov d1, x9\n"
+    "  fcmp d0, d1\n"
+    "  b.ge 9f\n"
+    "  ldur d1, [x0, #0x2b]\n"
+    "  adrp x9, g_cfg_min_bits\n"
+    "  add x9, x9, :lo12:g_cfg_min_bits\n"
+    "  ldr d2, [x9]\n"
+    "  fcmp d1, d2\n"
+    "  b.le 9f\n"
+    "  ldur x10, [x0, #0x1b]\n"
+    "  cmp x10, #6\n"
+    "  b.eq 60f\n"
+    "  cmp x10, #4\n"
+    "  b.eq 70f\n"
+    "  b 9f\n"
+    "60:\n"
+    "  adrp x9, g_icon_en\n"
+    "  add x9, x9, :lo12:g_icon_en\n"
+    "  ldr w9, [x9]\n"
+    "  cbz w9, 9f\n"
+    "  adrp x9, g_icon_bits\n"
+    "  add x9, x9, :lo12:g_icon_bits\n"
+    "  ldr d2, [x9]\n"
+    "  b 80f\n"
+    "70:\n"
+    "  adrp x9, g_p_icon_en\n"
+    "  add x9, x9, :lo12:g_p_icon_en\n"
+    "  ldr w9, [x9]\n"
+    "  cbz w9, 9f\n"
+    "  adrp x9, g_p_icon_bits\n"
+    "  add x9, x9, :lo12:g_p_icon_bits\n"
+    "  ldr d2, [x9]\n"
+    "80:\n"
+    "  mov v0.16b, v2.16b\n"
+    "  adrp x9, g_snap_live_en\n"
+    "  add x9, x9, :lo12:g_snap_live_en\n"
+    "  ldr w9, [x9]\n"
+    "  cbz w9, 81f\n"
+    "  stur d2, [x1, #0x17]\n"
+    "  stur d2, [x0, #0x77]\n"
+    "  cmp x10, #6\n"
+    "  b.eq 82f\n"
+    "  cmp x10, #4\n"
+    "  b.eq 83f\n"
+    "  b 81f\n"
+    "82:\n"
+    "  adrp x9, g_dockh_en\n"
+    "  add x9, x9, :lo12:g_dockh_en\n"
+    "  ldr w9, [x9]\n"
+    "  cbz w9, 81f\n"
+    "  adrp x9, g_dockh_bits\n"
+    "  add x9, x9, :lo12:g_dockh_bits\n"
+    "  ldr d2, [x9]\n"
+    "  stur d2, [x0, #0x4b]\n"
+    "  b 81f\n"
+    "83:\n"
+    "  adrp x9, g_p_dockh_en\n"
+    "  add x9, x9, :lo12:g_p_dockh_en\n"
+    "  ldr w9, [x9]\n"
+    "  cbz w9, 81f\n"
+    "  adrp x9, g_p_dockh_bits\n"
+    "  add x9, x9, :lo12:g_p_dockh_bits\n"
+    "  ldr d2, [x9]\n"
+    "  stur d2, [x0, #0x4b]\n"
+    "81:\n"
+    "  adrp x9, g_snap_applied\n"
+    "  add x9, x9, :lo12:g_snap_applied\n"
+    "  ldr x10, [x9]\n"
+    "  add x10, x10, #1\n"
+    "  str x10, [x9]\n"
+    "9:\n"
+    "  stur d0, [x29, #-0x58]\n"
+    "  ldp q1, q2, [x15], #32\n"
+    "  ldp x9, x11, [x15], #16\n"
+    "  msr nzcv, x9\n"
+    "  ldp x9, x10, [x15], #16\n"
+    "  adrp x16, g_snap_resume\n"
+    "  add x16, x16, :lo12:g_snap_resume\n"
+    "  ldr x16, [x16]\n"
+    "  br x16\n"
+
+    // --- Dock icon size decoupling leaf stubs (HotSeatsConstants2._dockGridConfig callers) ---
+    // x0 = GridConfig, x1 = IconConfig. Replays ldur d0/d1, [x1, #0x17] and
+    // swaps in dockicon (6 cols) or pdockicon (4 cols) without touching x30.
+    ".p2align 4\n"
+    ".global hc_dock_d0_entry\n"
+    "hc_dock_d0_entry:\n"
+    "  ldur d0, [x1, #0x17]\n"
+    "  sub sp, sp, #48\n"
+    "  stp x9, x10, [sp, #0]\n"
+    "  mrs x9, nzcv\n"
+    "  str x9, [sp, #16]\n"
+    "  stp d1, d2, [sp, #24]\n"
+    "  cmp x0, #0x10000\n"
+    "  b.lo 9f\n"
+    "  ldur d1, [x0, #0x2b]\n"
+    "  adrp x9, g_cfg_min_bits\n"
+    "  add x9, x9, :lo12:g_cfg_min_bits\n"
+    "  ldr d2, [x9]\n"
+    "  fcmp d1, d2\n"
+    "  b.le 9f\n"
+    "  ldur x10, [x0, #0x1b]\n"
+    "  cmp x10, #6\n"
+    "  b.eq 6f\n"
+    "  cmp x10, #4\n"
+    "  b.eq 4f\n"
+    "  b 9f\n"
+    "6:\n"
+    "  adrp x9, g_dockicon_en\n"
+    "  add x9, x9, :lo12:g_dockicon_en\n"
+    "  ldr w9, [x9]\n"
+    "  cbz w9, 9f\n"
+    "  adrp x9, g_dockicon_bits\n"
+    "  add x9, x9, :lo12:g_dockicon_bits\n"
+    "  ldr d0, [x9]\n"
+    "  b 8f\n"
+    "4:\n"
+    "  adrp x9, g_p_dockicon_en\n"
+    "  add x9, x9, :lo12:g_p_dockicon_en\n"
+    "  ldr w9, [x9]\n"
+    "  cbz w9, 9f\n"
+    "  adrp x9, g_p_dockicon_bits\n"
+    "  add x9, x9, :lo12:g_p_dockicon_bits\n"
+    "  ldr d0, [x9]\n"
+    "8:\n"
+    "  adrp x9, g_dockicon_hits\n"
+    "  add x9, x9, :lo12:g_dockicon_hits\n"
+    "  ldr x10, [x9]\n"
+    "  add x10, x10, #1\n"
+    "  str x10, [x9]\n"
+    "9:\n"
+    "  ldp d1, d2, [sp, #24]\n"
+    "  ldr x9, [sp, #16]\n"
+    "  msr nzcv, x9\n"
+    "  ldp x9, x10, [sp, #0]\n"
+    "  add sp, sp, #48\n"
+    "  ret\n"
+
+    ".p2align 4\n"
+    ".global hc_dock_d1_entry\n"
+    "hc_dock_d1_entry:\n"
+    "  ldur d1, [x1, #0x17]\n"
+    "  sub sp, sp, #48\n"
+    "  stp x9, x10, [sp, #0]\n"
+    "  mrs x9, nzcv\n"
+    "  str x9, [sp, #16]\n"
+    "  stp d0, d2, [sp, #24]\n"
+    "  cmp x0, #0x10000\n"
+    "  b.lo 9f\n"
+    "  ldur d0, [x0, #0x2b]\n"
+    "  adrp x9, g_cfg_min_bits\n"
+    "  add x9, x9, :lo12:g_cfg_min_bits\n"
+    "  ldr d2, [x9]\n"
+    "  fcmp d0, d2\n"
+    "  b.le 9f\n"
+    "  ldur x10, [x0, #0x1b]\n"
+    "  cmp x10, #6\n"
+    "  b.eq 6f\n"
+    "  cmp x10, #4\n"
+    "  b.eq 4f\n"
+    "  b 9f\n"
+    "6:\n"
+    "  adrp x9, g_dockicon_en\n"
+    "  add x9, x9, :lo12:g_dockicon_en\n"
+    "  ldr w9, [x9]\n"
+    "  cbz w9, 9f\n"
+    "  adrp x9, g_dockicon_bits\n"
+    "  add x9, x9, :lo12:g_dockicon_bits\n"
+    "  ldr d1, [x9]\n"
+    "  b 8f\n"
+    "4:\n"
+    "  adrp x9, g_p_dockicon_en\n"
+    "  add x9, x9, :lo12:g_p_dockicon_en\n"
+    "  ldr w9, [x9]\n"
+    "  cbz w9, 9f\n"
+    "  adrp x9, g_p_dockicon_bits\n"
+    "  add x9, x9, :lo12:g_p_dockicon_bits\n"
+    "  ldr d1, [x9]\n"
+    "8:\n"
+    "  adrp x9, g_dockicon_hits\n"
+    "  add x9, x9, :lo12:g_dockicon_hits\n"
+    "  ldr x10, [x9]\n"
+    "  add x10, x10, #1\n"
+    "  str x10, [x9]\n"
+    "9:\n"
+    "  ldp d0, d2, [sp, #24]\n"
+    "  ldr x9, [sp, #16]\n"
+    "  msr nzcv, x9\n"
+    "  ldp x9, x10, [sp, #0]\n"
+    "  add sp, sp, #48\n"
+    "  ret\n"
 
     // --- Top padding splice (GridController._onActiveGridConfigChanged) ---
     ".p2align 4\n"
@@ -811,6 +1077,8 @@ struct DartProfile {
     uint32_t pad_rows_va;
     uint32_t phone_cols_va;
     uint32_t orient_reflow_va;
+    uint32_t snap_va;
+    uint32_t dock_grid_cfg_va;
     uint32_t toppad_va;
     uint32_t labelsz_h_va;
     uint32_t labelsz_c_va;
@@ -833,6 +1101,14 @@ constexpr uint32_t kOrientReflowWords[5] = {
     0x140000c6u,  // b    +0x318 (update lastCellCountX/Y and return true)
 };
 constexpr uint32_t kOrientReflowSkipBranch = 0x14000003u;  // b +0x0c -> mov x2, x1; b tail
+// ShortcutConfigManager.initConfig, the icon size read that is snapshotted:
+//   ldur w1, [x0, #0x6b] ; add x1, x1, x28, lsl #32 ; ldur d0, [x1, #0x17]
+//   stur d0, [x29, #-0x58]        <- 16 bytes replaced by the hc_snap_entry jump
+//   ldur d1, [x0, #0x2b]          <- resume (signature only)
+constexpr uint32_t kSnapWords[5] = {0xb846b001u, 0x8b1c8021u, 0xfc417020u, 0xfc1a83a0u,
+                                    0xfc42b001u};
+constexpr uint32_t kDockGridCfgSig[5] = {0xb846b001u, 0x8b1c8021u, 0xfc417020u, 0x6e211c21u,
+                                         0x1e612000u};
 
 const DartProfile kDartProfiles[] = {
     {
@@ -842,6 +1118,8 @@ const DartProfile kDartProfiles[] = {
         0x1b999ccu,
         0x1b9b0d4u,
         0x918194u,
+        0xd0f4d0u,
+        0x9e32dcu,
         0x14106d8u,
         0xa8ca18u,
         0xa9836cu,
@@ -859,6 +1137,8 @@ const DartProfile kDartProfiles[] = {
         0x1cabd34u,
         0x1cad43cu,
         0xa7bb2cu,
+        0xdd19f4u,
+        0x9da2ecu,
         0x14f7990u,
         0xaebf60u,
         0xaf9b5cu,
@@ -873,6 +1153,7 @@ const DartProfile kDartProfiles[] = {
 
 const DartProfile *g_active_profile = nullptr;
 uintptr_t g_hooks_base = 0;
+size_t g_max_exec_va = 0;
 
 int g_indspace_en = 0;
 uint64_t g_indspace_bits = 0;
@@ -888,6 +1169,7 @@ unsigned long long g_rowcol_patches = 0;
 
 struct ImageBaseCtx {
     uintptr_t bases[4];
+    size_t min_exec_va[4];
     size_t max_exec_va[4];
     int count;
 };
@@ -898,14 +1180,18 @@ int find_libapp_cb(struct dl_phdr_info *info, size_t, void *data) {
     if (!name[0] || !strstr(name, "libapp.so") || strstr(name, "libapp_launcher.so")) return 0;
     if (ctx->count < 4) {
         ctx->bases[ctx->count] = static_cast<uintptr_t>(info->dlpi_addr);
+        size_t min_va = SIZE_MAX;
         size_t max_va = 0;
         for (int i = 0; i < info->dlpi_phnum; ++i) {
             const ElfW(Phdr) &ph = info->dlpi_phdr[i];
             if (ph.p_type == PT_LOAD && (ph.p_flags & PF_X)) {
+                size_t start = static_cast<size_t>(ph.p_vaddr);
                 size_t end = static_cast<size_t>(ph.p_vaddr + ph.p_memsz);
+                if (start < min_va) min_va = start;
                 if (end > max_va) max_va = end;
             }
         }
+        ctx->min_exec_va[ctx->count] = (min_va == SIZE_MAX) ? 0 : min_va;
         ctx->max_exec_va[ctx->count] = max_va;
         ++ctx->count;
     }
@@ -982,6 +1268,37 @@ bool install_toppad_splice(uintptr_t base) {
     }
     logf("toppad: splice installed site=%p resume=%p", site,
          reinterpret_cast<void *>(g_toppad_resume));
+    return true;
+}
+
+// Optional splice: a launcher build whose initConfig differs here keeps the
+// stock icon size and the module stays otherwise fully functional.
+bool install_snap_splice(uintptr_t base) {
+    if (!g_active_profile) return false;
+    if (g_snap_resume) return true;
+    const uint32_t va = g_active_profile->snap_va;
+    if (va + sizeof(kSnapWords) > g_max_exec_va) {
+        logf("snap: site %#x outside executable segment", va);
+        return false;
+    }
+    uint32_t *site = reinterpret_cast<uint32_t *>(base + va);
+    if (!match_words(site, kSnapWords, 5)) {
+        logf("snap: image mismatch at %p (icon size stays stock)", site);
+        return false;
+    }
+    g_snap_resume = reinterpret_cast<uintptr_t>(site) + 16;
+    uint8_t patch[16] = {};
+    uint32_t *pw = reinterpret_cast<uint32_t *>(patch);
+    pw[0] = 0x58000050u;
+    pw[1] = 0xD61F0200u;
+    *reinterpret_cast<uint64_t *>(patch + 8) = reinterpret_cast<uint64_t>(hc_snap_entry);
+    if (!clone_page_write(reinterpret_cast<uintptr_t>(site), patch, sizeof(patch))) {
+        g_snap_resume = 0;
+        logf("snap: write failed at %p", site);
+        return false;
+    }
+    logf("snap: splice installed site=%p resume=%p", site,
+         reinterpret_cast<void *>(g_snap_resume));
     return true;
 }
 
@@ -1096,6 +1413,66 @@ void install_rowcol_patches(uintptr_t base) {
     }
 }
 
+void install_dockicon_patches(uintptr_t base, size_t min_exec_va, size_t max_exec_va) {
+    if (!g_active_profile || (!g_dockicon_en && !g_p_dockicon_en)) return;
+    const uint32_t dgc_va = g_active_profile->dock_grid_cfg_va;
+    if (dgc_va + 0x70 > max_exec_va) {
+        logf("dockicon: dgc_va %#x outside executable segment", dgc_va);
+        return;
+    }
+    if (*reinterpret_cast<const uint32_t *>(base + dgc_va) != kDartPrologueWord ||
+        !match_words(reinterpret_cast<const uint32_t *>(base + dgc_va + 0x58),
+                     kDockGridCfgSig, 5)) {
+        logf("dockicon: _dockGridConfig mismatch at %#x", dgc_va);
+        return;
+    }
+    const size_t tramp_va = (max_exec_va + 15u) & ~size_t(15u);
+    const size_t page_end = (max_exec_va + 0xFFFu) & ~size_t(0xFFFu);
+    if (tramp_va + 32u > page_end) {
+        logf("dockicon: insufficient RX tail slack (%#zx > %#zx)", tramp_va + 32u, page_end);
+        return;
+    }
+    uint8_t tramp[32] = {};
+    uint32_t *tw = reinterpret_cast<uint32_t *>(tramp);
+    tw[0] = 0x58000050u; // ldr x16, #8
+    tw[1] = 0xD61F0200u; // br x16
+    *reinterpret_cast<uint64_t *>(tramp + 8) = reinterpret_cast<uint64_t>(hc_dock_d0_entry);
+    tw[4] = 0x58000050u; // ldr x16, #8
+    tw[5] = 0xD61F0200u; // br x16
+    *reinterpret_cast<uint64_t *>(tramp + 24) = reinterpret_cast<uint64_t>(hc_dock_d1_entry);
+    if (!clone_page_write(base + tramp_va, tramp, sizeof(tramp))) {
+        logf("dockicon: tramp write failed at %#zx", tramp_va);
+        return;
+    }
+
+    size_t patched = 0;
+    const size_t scan_lo = (min_exec_va > 0x800000u) ? min_exec_va : 0x800000u;
+    for (size_t va = scan_lo; va + 16u <= max_exec_va; va += 4u) {
+        const uint32_t w0 = *reinterpret_cast<const uint32_t *>(base + va);
+        if ((w0 & 0xFC000000u) != 0x94000000u) continue;
+        const int64_t rel_call = static_cast<int64_t>(static_cast<int32_t>(w0 << 6) >> 6) * 4;
+        if (static_cast<int64_t>(va) + rel_call != static_cast<int64_t>(dgc_va)) continue;
+        if (*reinterpret_cast<const uint32_t *>(base + va + 4) != 0xb846b001u ||
+            *reinterpret_cast<const uint32_t *>(base + va + 8) != 0x8b1c8021u) {
+            continue;
+        }
+        const uint32_t w3 = *reinterpret_cast<const uint32_t *>(base + va + 12);
+        size_t dst = 0;
+        if (w3 == 0xfc417020u) dst = tramp_va;
+        else if (w3 == 0xfc417021u) dst = tramp_va + 16u;
+        else continue;
+
+        const int64_t delta = (static_cast<int64_t>(dst) - static_cast<int64_t>(va + 12)) >> 2;
+        if (delta < -(1LL << 25) || delta >= (1LL << 25)) continue;
+        const uint32_t bl = 0x94000000u | (static_cast<uint32_t>(delta) & 0x03FFFFFFu);
+        if (clone_page_write(base + va + 12, &bl, sizeof(bl))) {
+            ++patched;
+        }
+    }
+    g_dockicon_sites += patched;
+    logf("dockicon: patched %zu sites via tramp %#zx", patched, tramp_va);
+}
+
 void install_indspace_patch(uintptr_t base) {
     if (!g_indspace_en || !g_active_profile) return;
     static const struct {
@@ -1158,8 +1535,8 @@ void init_config_from_props() {
         memcpy(&g_cfg_bits, &cw, sizeof(cw));
         g_cfg_en = 1;
 
-        double pd = read_prop_double("debug.kpad.cellpad", 115.0);
-        if (pd <= 0) pd = 115.0;
+        double pd = read_prop_double("debug.kpad.cellpad", 119.27);
+        if (pd <= 0) pd = 119.27;
         memcpy(&g_cfg_pad_bits, &pd, sizeof(pd));
         g_cfg_pad_en = 1;
         logf("dart cfg cellw=%.2f cellpad=%.2f dp", cw, pd);
@@ -1194,11 +1571,11 @@ void init_config_from_props() {
     g_cellh_en = 1;
     logf("dart grid rows=%ld cellh=%.2f dp orient_noreflow=%d", rows_val, ch, g_orient_noreflow_en);
 
-    double isz = read_prop_double("debug.kpad.iconsize", 58.0);
+    double isz = read_prop_double("debug.kpad.iconsize", 60.7);
     if (isz < 0) {
         g_icon_en = 0;
     } else {
-        if (isz == 0) isz = 58.0;
+        if (isz == 0) isz = 60.7;
         memcpy(&g_icon_bits, &isz, sizeof(isz));
         g_icon_en = 1;
     }
@@ -1214,12 +1591,38 @@ void init_config_from_props() {
         }
     }
 
-    double dm = read_prop_double("debug.kpad.dockmargin", 0.0);
-    if (dm < 0) dm = 0.0;
-    memcpy(&g_dockmargin_bits, &dm, sizeof(dm));
-    g_dockmargin_en = 1;
-    logf("dart icon=%.2f icontop=%.2f dockmargin=%.2f dp (config[+0x3c]+0x20)",
-         isz, itp, dm);
+    double di = read_prop_double("debug.kpad.dockicon", 58.0);
+    if (di < 0) {
+        g_dockicon_en = 0;
+    } else {
+        if (di == 0) di = 58.0;
+        memcpy(&g_dockicon_bits, &di, sizeof(di));
+        g_dockicon_en = 1;
+    }
+    double dh = (g_dockicon_en ? di : isz) * 1.35;
+    if (g_dockicon_en || g_icon_en) {
+        memcpy(&g_dockh_bits, &dh, sizeof(dh));
+        g_dockh_en = 1;
+    }
+    logf("dart icon=%.2f icontop=%.2f dockicon=%.2f(h=%.2f) dp", isz, itp, di, dh);
+
+    // Home app icons are sized by the ShortcutConfigManager.initConfig snapshot,
+    // so the icon size is spliced there too (the icon decoder follows the live
+    // IconConfig it updates, while Dock reads are decoupled via _dockGridConfig).
+    // debug.kpad.iconsnap=0 leaves the stock size.
+    g_snap_en = 1;
+    char snp[PROP_VALUE_MAX] = {};
+    if (__system_property_get("debug.kpad.iconsnap", snp) > 0 && snp[0] == '0') {
+        g_snap_en = 0;
+        logf("snap: icon snapshot splice disabled by debug.kpad.iconsnap=0");
+    }
+    // snaplive=0 keeps the live IconConfig/GridConfig at the stock value, so the
+    // icon decoder stays unchanged; only the snapshot grows.
+    char snl[PROP_VALUE_MAX] = {};
+    if (__system_property_get("debug.kpad.snaplive", snl) > 0 && snl[0] == '0') {
+        g_snap_live_en = 0;
+        logf("snap: live IconConfig left at stock (debug.kpad.snaplive=0)");
+    }
 
     // Portrait 4x6 geometry aligned to iPad mini 7.
     double pw = read_prop_double("debug.kpad.pcellw", 123.3);
@@ -1252,8 +1655,21 @@ void init_config_from_props() {
         memcpy(&g_p_toppad_bits, &ptp, sizeof(ptp));
         g_p_toppad_en = 1;
     }
-    logf("dart portrait: cellw=%.2f cellh=%.2f icon=%.2f icontop=%.2f leftpad=%.2f toppad=%.2f",
-         pw, ph, pi, pit, plp, ptp);
+    double pdi = read_prop_double("debug.kpad.pdockicon", 56.0);
+    if (pdi < 0) {
+        g_p_dockicon_en = 0;
+    } else {
+        if (pdi == 0) pdi = 56.0;
+        memcpy(&g_p_dockicon_bits, &pdi, sizeof(pdi));
+        g_p_dockicon_en = 1;
+    }
+    double pdh = (g_p_dockicon_en ? pdi : pi) * 1.35;
+    if (g_p_dockicon_en || g_p_icon_en) {
+        memcpy(&g_p_dockh_bits, &pdh, sizeof(pdh));
+        g_p_dockh_en = 1;
+    }
+    logf("dart portrait: cellw=%.2f cellh=%.2f icon=%.2f icontop=%.2f leftpad=%.2f toppad=%.2f pdock=%.2f(h=%.2f)",
+         pw, ph, pi, pit, plp, ptp, pdi, pdh);
 
     double indv = read_prop_double("debug.kpad.indspace", 3.0);
     if (indv > 0) {
@@ -1306,13 +1722,21 @@ void install_dart_census() {
     if (ctx.count == 0) return;
 
     uintptr_t bases[4] = {};
+    size_t min_vas[4] = {};
+    size_t max_vas[4] = {};
     int base_count = 0;
     const DartProfile *matched = nullptr;
     for (int i = 0; i < ctx.count && i < 4; ++i) {
         const DartProfile *prof = match_dart_profile(ctx.bases[i], ctx.max_exec_va[i]);
         if (prof) {
             if (!matched) matched = prof;
-            if (prof == matched) bases[base_count++] = ctx.bases[i];
+            if (prof == matched) {
+                bases[base_count] = ctx.bases[i];
+                min_vas[base_count] = ctx.min_exec_va[i];
+                max_vas[base_count] = ctx.max_exec_va[i];
+                ++base_count;
+                g_max_exec_va = ctx.max_exec_va[i];
+            }
         }
     }
     if (base_count == 0 || !matched) {
@@ -1337,12 +1761,14 @@ void install_dart_census() {
     }
 
     for (int b = 0; b < base_count; ++b) {
+        if (g_snap_en && (g_icon_en || g_p_icon_en)) install_snap_splice(bases[b]);
         if (g_toppad_en || g_p_toppad_en) install_toppad_splice(bases[b]);
         if (g_labelsz_en) install_labelsz_splices(bases[b]);
         if (g_labelwt_weight > 0) install_labelwt_patches(bases[b]);
         if (g_orient_noreflow_en) install_orient_noreflow_patch(bases[b]);
         install_indspace_patch(bases[b]);
         install_rowcol_patches(bases[b]);
+        install_dockicon_patches(bases[b], min_vas[b], max_vas[b]);
 
         if (g_cfg_en) {
             void *target = reinterpret_cast<void *>(bases[b] + g_active_profile->build_children_va);
@@ -1372,13 +1798,16 @@ void startup_worker() {
     }
     usleep(2000000);
     logf("ready profile=%s land=%llu top=%.2f(%llu/%llu) port=%llu ptop=%.2f(%llu) "
-         "labelsz=%.2f(%llu/%llu) labelwt=%llu/%llu ind=%llu rowcol=%llu orient=%llu",
+         "labelsz=%.2f(%llu/%llu) labelwt=%llu/%llu ind=%llu rowcol=%llu orient=%llu "
+         "snap=%llu/%llu(%.2f) dock=%llu/%llu",
          g_active_profile ? g_active_profile->name : "none",
          g_cfg_patches, g_toppad_last, g_toppad_hits, g_toppad_applied,
          g_p_patches, g_p_toppad_last, g_p_toppad_applied,
          g_labelsz_last, g_labelsz_hits, g_labelsz_applied,
          g_labelwt_patches, g_labelff_patches,
-         g_indspace_patches, g_rowcol_patches, g_orient_noreflow_patches);
+         g_indspace_patches, g_rowcol_patches, g_orient_noreflow_patches,
+         g_snap_applied, g_snap_hits, g_snap_last,
+         g_dockicon_sites, g_dockicon_hits);
 }
 
 void on_app_specialized(const ZnHyosAppSpecializeArgs *args) {

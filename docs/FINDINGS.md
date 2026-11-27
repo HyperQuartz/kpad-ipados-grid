@@ -668,5 +668,62 @@ JADX 1.5.7（用 Android Studio 的 JBR 运行）。`miuix.jar`（9,390,577 B，
 - **`v85`（`v0.108-lean`）彻底修复旋转图标重叠与 4 列写坏数据库**：定位 `GridOccupancyController.onOrientationChanged` 调用 `LayoutTransformRuleGridChanged`（仅支持 `6×4 ↔ 4×6` 24 格块交换）导致 `6×5 → 4×6` 刷入重叠坐标并卡死 `is_vertical_data_in_db_on_desktop_mode=true`。新增 `orient_reflow_va`（`0x918194` / `0xa7bb2c`，`0xb50000a0 -> 0x14000003`）在 `rows>=5` 时跳过写库重排路径并仍返回 `true`（`debug.kpad.rotreflow=1` 可恢复原厂行为），同时将 `g_cloned_pages` 扩容至 `64`。
 - **`v86`（`v0.109-lean`）全面重构与缺陷修复**：移除 ~4,200 行已废弃实验代码，修复 `hc_build_children_entry` 中未保存 `x5`/`d2` 寄存器的 ABI 隐患，将 `rowcol`/`indspace` 静态补丁移入 `install_dart_census()` 消除冷启动竞态，以 `__ATOMIC_RELEASE/ACQUIRE` 同步 `g_hooks_base`，移除正常启动的 `LOG_ID_CRASH` 镜像刷屏与 15 秒轮询线程，并改用 `-ffunction-sections -fdata-sections -Wl,--gc-sections` + `--strip-unneeded` 编译。
 
+### 20. 桌面图标真正放大：`ShortcutConfigManager.initConfig` 快照 splice（v1.0.1，2026-11-27）
+
+**现象**：`debug.kpad.iconsize=63` 时日志确认模块已写入（`dart icon=63.00`），但桌面普通图标纹丝不动（仍 166 px = 原厂 58.07 dp），只有**文件夹**变大。也就是说 v1.0.0 的图标参数对普通 App 图标从未生效。
+
+**原因（在 8.01.03.308 上核实）**：图标尺寸的控制链是三段，模块只挂在最后一段：
+
+| 环节 | 位置 | 说明 |
+|---|---|---|
+| 源头 | `PadCellSizeHandler.calculateIconSize` @`0x18458d4` | 平板专用：`mmToPx(10mm)/density × iconSizeScaleMap[档位] × 密度档系数`，原厂结果 58.06986 dp |
+| 消费方 | `IconConfigHandler.handle` @`0x1cacb2c` | 平板分支直接取上面的值写进 `context+0x77` 与 `iconConfig+0x17/+0x1f` |
+| **快照（卡点）** | `ShortcutConfigManager.initConfig` @`0xdd18a0` | 由 `GridController._onActiveGridConfigChanged` 调用，读 `currentConfig().iconConfig(+0x6b).iconSize(+0x17)` 存进全局单例 `config+0x7/+0xf`（launcherIconWidth/Height） |
+| 渲染 | `ShortCutCommonMixin.launcherIconWidth` @`0x181f25c` | 非 Dock 容器 → 读**快照** `config+0x7`；Dock 容器（`container` ∈ -101..-106）→ 读 `_dockGridConfig().iconConfig+0x17`；解码 `IconCacheV2.getDesktopIconImageSize` 读 `GridController.iconConfig()+0x17 × getIconScale()` |
+
+`CellLayout._buildChildren` 排在 `initConfig` **之后**，所以 v1.0.0 在 `_buildChildren` 里写 `iconConfig+0x17` 只能影响之后才读它的文件夹/Dock，改不到已经锁定的快照。
+
+**做法**：在 `initConfig` 读取点做 16 字节 splice（`snap_va`，8.01.02.8604/9259 = `0xd0f4d0`，8.01.03.308 = `0xdd19f4`），被替换的 5 字特征 `b846b001 8b1c8021 fc417020 fc1a83a0 fc42b001` 两版**逐字相同**：
+
+```
+ldur w1,[x0,#0x6b] ; add x1,x1,x28,lsl#32 ; ldur d0,[x1,#0x17]   ← 前 3 条在桩里重放
+stur d0,[x29,#-0x58]                                             ← 第 4 条被 16 字节跳转覆盖，桩末尾重放
+```
+
+桩 `hc_snap_entry`：重放读取 → 在 Dart 栈（x15）上存 x9–x11/NZCV/q1–q2 → 守卫（`x0`/`x1` 是合法指针、原值 20<iconSize<120、cellWidth>80 dp、列数 6/4）→ 6 列取 `g_icon_bits`（横屏 `iconsize`），4 列取 `g_p_icon_bits`（竖屏 `piconsize`）→ 写 `iconConfig+0x17` 与 `config+0x77`（`snaplive=0` 可跳过）→ `d0` 换成目标值 → 打点 → 尾跳回 `site+16`。无调用、无分配、`x0` 保持。
+
+**实测（REDMI K Pad 2，8.01.03.308）**：
+
+| 设置 | 图标 | 占屏宽 | 备注 |
+|---|---|---|---|
+| 原厂 | 166 px | 5.52% | — |
+| `iconsize=60.7`（现默认） | **174 px** | 5.79% | 与 v74–v80 的 iPad 标定一致 |
+| `iconsize=63` | 181 px | 6.02% | 超出 iPad 比例 |
+
+- `flutter` 日志证明快照被改写：`ShortcutConfigManager initConfig complete: launcherIconWidth=58.0`（原为 `58.0698601087758`）。
+- 模块日志：`snap: splice installed ...`、`ready ... snap=2/2(60.70)`。
+- 标签完整：12 dp 标签字形高 31–32 px 与基线一致（8× 放大逐字确认「未成年人模式」无裁切）；最紧的第 3 行字形底距格底 8.6 px。
+- 竖屏 56 dp 未改（`piconsize`），实测 161 px，与 iPad mini 7 参考比例一致。
+- 转屏往返（横→竖→横）后 `6×5` 布局与 Dock 内容完整，`orient_noreflow` 生效。
+
+**已知取舍（已在 §21 解决）**：图标变大后若 Dock 同步跟涨到 `60.7 dp`，在 8 个图标时末位会逼近玻璃圆角；§21 通过 Dock 独立解耦解决。
+
+**回滚**：`setprop debug.kpad.iconsnap 0`（保留其余功能）或把 `/data/local/tmp/kpad_backup/libkpad_hyos.so.v86` 拷回模块目录。
+
+### 21. Dock 图标解耦、高度字段同步与横屏水平居中（v1.0.1 收尾，2026-11-27）
+
+1. **Dock 图标尺寸独立解耦（`install_dockicon_patches`）**：
+   - Dock 的尺寸/布局/背景计算几乎全部通过 `HotSeatsConstants2._dockGridConfig`（`8.01.02`: `0x9e32dc`，`8.01.03.308`: `0x9da2ec`）取到 `GridConfig` 后紧接着读 `iconConfig+0x17`（`ldur w1,[x0,#0x6b]; add x1,x1,x28,lsl#32; ldur d0/d1,[x1,#0x17]`）。
+   - 在 `libapp.so` 可执行段尾部对齐零区写入 32 B 蹦床（分别跳向纯叶子桩 `hc_dock_d0_entry` / `hc_dock_d1_entry`），扫描并将全部匹配调用点（`8.01.02` 共 76 处、`8.01.03.308` 共 57 处）的第三条指令替换为 `bl tramp`。
+   - 桌面与文件夹保持 `60.70 dp`（`175×175 px`），横屏 Dock 独立收敛为 `debug.kpad.dockicon=58.0 dp`（实测 `167×167 px`、胶囊高 `222 px`），竖屏 Dock `debug.kpad.pdockicon=56.0 dp`（实测 `162×162 px`）。
+2. **`GridConfig+0x4b`（`dockHeightPx`）同步**：
+   - 过去只改 `iconConfig+0x17` / `config+0x77` 而未写回 `GridConfig+0x4b`，导致 `GlobalHotseatWindowManager.dockWindowHeight`、`_DockLightContentState._stableHeight`、`HotSeatsConstants2.hotSeatsHeight` 等仍按原厂 `78.39 dp` 分配窗口与 inset。
+   - 在 `hc_build_children_entry` 与 `hc_snap_entry` 中按 `dockicon × 1.35`（横屏 `78.30 dp`、竖屏 `75.60 dp`）同步更新 `[x3/x0, #0x4b]`。
+3. **移除空转 `debug.kpad.dockmargin=0.0`**：
+   - 反汇编 `GridController.hotSeatsMarginBottom` 证实原生 `6×5` 下 `padding.bottom` 本来即为 `0.0`，底边距完全来自 `screenMarginBottom()`（实测 `48 px = 2.55%` 屏高，与 iPadOS 悬空 Dock 一致），移除无用写入。
+4. **横屏水平外边距严格居中**：
+   - 原 `cellpad=115.0 dp` 时 `2×115 + 6×135 = 1040.0 dp < 1048.54 dp`，导致左 `437 px` / 右 `461 px`（整体偏左 `12 px`）；将 `cellpad` 调整为 `119.27 dp` 后左右外边距严格对称。
+
+
 
 

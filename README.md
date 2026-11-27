@@ -6,7 +6,7 @@
 
 不换第三方桌面，完整保留 HyperOS 系统手势与最近任务，将原生桌面改造为 iPadOS 风格的 **横屏 6×5** 与 **竖屏 4×6** 网格。
 
-![Version](https://img.shields.io/badge/version-v1.0.0-blue)
+![Version](https://img.shields.io/badge/version-v1.0.1-blue)
 ![Platform](https://img.shields.io/badge/HyperOS-4%20(Android%2016)-orange)
 ![Arch](https://img.shields.io/badge/arch-arm64--v8a-green)
 ![Root](https://img.shields.io/badge/Root-SukiSU%20%2F%20KernelSU%20%2B%20Zygisk-lightgrey)
@@ -37,13 +37,13 @@
 |---|---|---|---|
 | **网格行列** | `6 列 × 4 行` | **`6 列 × 5 行`** | 从 4 行提升至 iPadOS 高密度 5 行排布 |
 | **单元格宽** (`cellw`) | `125.04 dp` (`359 px`) | **`135.0 dp`** (`≈388 px`) | 适度放宽单格占位，图标横向呼吸感更好 |
-| **水平外边距** (`cellpad`) | `149.08 dp` (`428 px`) | **`115.0 dp`** (`≈330 px`) | 收窄两侧大留白，扩大主网格区占比 |
+| **水平外边距** (`cellpad`) | `149.08 dp` (`428 px`) | **`119.27 dp`** (`≈342 px`) | 收窄两侧大留白并严格左右居中，扩大主网格区占比 |
 | **单元格高** (`cellh`) | `125.04 dp` (`359 px`) | **`98.5 dp`** (`≈283 px`) | 紧凑行高，完整容纳 5 行图标而不裁切 |
-| **图标尺寸** (`iconsize`) | `≈58.07 dp` (`≈167 px`) | **`58.0 dp`** | 图标与文件夹缩略图大小统一 |
-| **图标顶部偏移** (`icontop`) | `33.48 dp`（文件夹固定偏低） | **`20.25 dp`** (`(cellh - iconsize)/2`) | 文件夹与普通图标严格水平居中平齐 |
+| **图标尺寸** (`iconsize`) | `≈58.07 dp` (`≈167 px`) | **`60.7 dp`** (`174 px`) | 图标与文件夹缩略图大小统一；桌面普通图标由 `ShortcutConfigManager.initConfig` 快照驱动 |
+| **图标顶部偏移** (`icontop`) | `33.48 dp`（文件夹固定偏低） | **`18.9 dp`** (`(cellh - iconsize)/2`) | 文件夹与普通图标严格水平居中平齐 |
 | **首行顶部偏移** (`toppad`) | 原厂基线 | **原厂 `+10.8 dp`** | 下移首行，平衡顶部与底部视觉重心 |
 | **页面指示器间距** (`indspace`) | 原厂默认 | **`3.0 dp`** | 贴近 Dock 与网格底部，减少空隙 |
-| **Dock 底边距** (`dockmargin`) | 原厂默认 | **`0 dp`** | 让 Dock 贴合屏幕底部，接近 iPadOS Dock 位置 |
+| **Dock 图标尺寸** (`dockicon`) | `≈58.07 dp`（与桌面强绑定） | **`58.0 dp`**（`dockHeightPx` 同步为 `78.3 dp`） | 与桌面解耦，保留端帽余量并同步窗口/容器高度 |
 | **图标标签排版** | `14.0 dp` / 默认字重 | **`12.0 dp` / `w600 Semibold` (`MiSans`)** | 配合 [kpad-ios-fonts](https://github.com/MakeHyperLikeIos/kpad-ios-fonts) 呈经典苹方 Semibold / SF Pro Text 效果 |
 
 ### 2. 竖屏外观对照（`1880 × 3008`，对齐 iPad mini 7 `4×6`）
@@ -73,16 +73,16 @@
 
 ## 📦 安装使用
 
-前往 [Releases (v1.0.0)](https://github.com/MakeHyperLikeIos/kpad-ipados-grid/releases/tag/v1.0.0) 下载 `kpad-ipados-grid-v1.0.0.zip` 与 `install.sh`：
+前往 [Releases (v1.0.1)](https://github.com/MakeHyperLikeIos/kpad-ipados-grid/releases/tag/v1.0.1) 下载 `kpad-ipados-grid-v1.0.1.zip` 与 `install.sh`：
 
 - **方式一：电脑端一键刷入**（需连接 `adb` 且已授权 Root）
   ```bash
   bash install.sh
   ```
 - **方式二：手机端直接刷入**
-  在 SukiSU / KernelSU 管理器中直接安装 `kpad-ipados-grid-v1.0.0.zip` 并重启，或命令行执行：
+  在 SukiSU / KernelSU 管理器中直接安装 `kpad-ipados-grid-v1.0.1.zip` 并重启，或命令行执行：
   ```sh
-  /data/adb/ksud module install /sdcard/Download/kpad-ipados-grid-v1.0.0.zip
+  /data/adb/ksud module install /sdcard/Download/kpad-ipados-grid-v1.0.1.zip
   reboot
   ```
 
@@ -94,10 +94,12 @@
 |---|---|
 | `debug.kpad.padgrid=0` | 关闭全部网格改写（回退原厂布局） |
 | `debug.kpad.cellw` / `cellpad` / `cellh` / `rows` / `iconsize` / `icontop` | 覆盖横屏对应参数（dp） |
+| `debug.kpad.iconsnap=0` | 关闭图标尺寸快照 splice（桌面普通图标回到原厂尺寸，文件夹/Dock 仍生效） |
+| `debug.kpad.snaplive=0` | 快照生效但不改写 live `IconConfig`（图标解码按原厂尺寸，略软） |
 | `debug.kpad.pcellw` / `pcellpad` / `pcellh` / `piconsize` / `picontop` / `ptoppad` | 覆盖竖屏对应参数（dp） |
 | `debug.kpad.cellshift` | 横屏首行顶部增量（默认 `10.8 dp`；`0` 关闭） |
 | `debug.kpad.indspace` | 页面指示器上边距（默认 `3.0 dp`） |
-| `debug.kpad.dockmargin` | Dock 底边距（默认 `0 dp`） |
+| `debug.kpad.dockicon` / `pdockicon` | 横/竖屏 Dock 图标尺寸（默认 `58.0` / `56.0 dp`，`-1` 禁用解耦） |
 | `debug.kpad.labelsize` / `labelwt` | 标签字号（默认 `12.0 dp`）与字重（默认 `600`） |
 | `debug.kpad.rotreflow=1` | 恢复原厂旋转写库重排（默认禁用） |
 | `debug.kpad.crashlog=1` | 日志镜像输出到 crash buffer |
@@ -128,7 +130,7 @@ baseline.md          原厂横竖屏像素与毫米级测量基线
 ```bash
 export ANDROID_NDK_HOME=/path/to/android-ndk
 bash tools/build.sh      # 编译并 strip libkpad_hyos.so
-bash tools/package.sh    # 生成 dist/kpad-ipados-grid-v1.0.0.zip
+bash tools/package.sh    # 生成 dist/kpad-ipados-grid-v1.0.1.zip
 ```
 
 ---

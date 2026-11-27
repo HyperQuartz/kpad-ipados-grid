@@ -1,6 +1,6 @@
 id=kpad_ipados_grid
 name=KPad iPadOS Grid
-version=v1.0.0
-versionCode=100
+version=v1.0.1
+versionCode=101
 author=local
-description=HyperOS 4 (Flutter/Rust) 桌面的 iPadOS 化：横屏 6×5（cellw 135 / cellpad 115 dp，禁用 6×5 旋转重排防重叠）、竖屏 4×6 对齐 iPad mini 7（cellw 123.3 / cellpad 81.07 / cellh 129.5 / iconsize 56.0 / icontop 36.75 / toppad 76.5 dp）、统一图标与文件夹对齐、标签字号 12.0 dp / w600 Semibold（fontFamily=MiSans）。支持 com.miui.home 8.01.02.8604/9259 与 8.01.03.308。
+description=HyperOS 4 (Flutter/Rust) 桌面的 iPadOS 化：横屏 6×5（cellw 135 / cellpad 119.27 dp，图标 60.7 dp = 174 px，icontop 18.9 dp，Dock 58.0 dp 独立收敛并同步 dockHeightPx，禁用 6×5 旋转重排）、竖屏 4×6 对齐 iPad mini 7（cellw 123.3 / cellpad 81.07 / cellh 129.5 / iconsize 56.0 / icontop 36.75 / toppad 76.5 / pdockicon 56.0 dp）、统一图标与文件夹对齐、标签字号 12.0 dp / w600 Semibold（fontFamily=MiSans）。支持 com.miui.home 8.01.02.8604/9259 与 8.01.03.308。调试开关：padgrid=0、iconsnap=0、snaplive=0、cellw/cellpad/rows/cellh/iconsize/icontop/dockicon/pdockicon/labelsize/labelwt/cellshift/padtop/indspace、probes=1。

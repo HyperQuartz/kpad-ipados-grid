@@ -3,7 +3,7 @@
 set -euo pipefail
 
 REPO="MakeHyperLikeIos/kpad-ipados-grid"
-TAG="${KPAD_TAG:-v1.0.0}"
+TAG="${KPAD_TAG:-v1.0.1}"
 ZIP_NAME="kpad-ipados-grid-${TAG}.zip"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 LOCAL_ZIP="$ROOT/dist/$ZIP_NAME"
