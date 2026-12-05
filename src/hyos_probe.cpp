@@ -377,6 +377,7 @@ bool dart_clone_hook(void *target, void *replacement, void **original, const cha
 // ---------------------------------------------------------------------------
 extern "C" {
 __attribute__((visibility("hidden"))) void *g_build_children_orig = nullptr;
+__attribute__((visibility("hidden"))) void *g_load_data_orig = nullptr;
 
 // Landscape 6x5 geometry
 __attribute__((visibility("hidden"))) int g_cfg_en = 0;
@@ -523,8 +524,10 @@ struct HotSwapCall {
 };
 
 extern "C" void kpad_orient_dispatch(DartRegs *regs, HotSwapCall *out);
+extern "C" void kpad_pre_load_data(uint64_t x26, uint64_t x28);
 
 __attribute__((visibility("hidden"))) void hc_build_children_entry();
+__attribute__((visibility("hidden"))) void hc_load_data_entry();
 __attribute__((visibility("hidden"))) void hc_snap_entry();
 __attribute__((visibility("hidden"))) void hc_dock_d0_entry();
 __attribute__((visibility("hidden"))) void hc_dock_d1_entry();
@@ -1458,6 +1461,57 @@ __asm__(
     "  mov x15, x29\n"
     "  ldp x29, x30, [x15], #0x10\n"
     "  ret\n"
+
+    // --- Pre-load orientation alignment hook (LauncherModelManager.loadData) ---
+    ".p2align 4\n"
+    ".global hc_load_data_entry\n"
+    "hc_load_data_entry:\n"
+    "  adrp x16, g_split_en\n"
+    "  add x16, x16, :lo12:g_split_en\n"
+    "  ldr w16, [x16]\n"
+    "  cbz w16, .Lload_data_orig\n"
+    "  sub sp, sp, #304\n"
+    "  stp x0, x1, [sp, #0]\n"
+    "  stp x2, x3, [sp, #16]\n"
+    "  stp x4, x5, [sp, #32]\n"
+    "  stp x6, x7, [sp, #48]\n"
+    "  stp x8, x9, [sp, #64]\n"
+    "  stp x10, x11, [sp, #80]\n"
+    "  stp x12, x13, [sp, #96]\n"
+    "  stp x14, x15, [sp, #112]\n"
+    "  stp x16, x17, [sp, #128]\n"
+    "  stp x18, x29, [sp, #144]\n"
+    "  mrs x9, nzcv\n"
+    "  stp x30, x9, [sp, #160]\n"
+    "  stp q0, q1, [sp, #176]\n"
+    "  stp q2, q3, [sp, #208]\n"
+    "  stp q4, q5, [sp, #240]\n"
+    "  stp q6, q7, [sp, #272]\n"
+    "  mov x0, x26\n"
+    "  mov x1, x28\n"
+    "  bl kpad_pre_load_data\n"
+    "  ldp q6, q7, [sp, #272]\n"
+    "  ldp q4, q5, [sp, #240]\n"
+    "  ldp q2, q3, [sp, #208]\n"
+    "  ldp q0, q1, [sp, #176]\n"
+    "  ldp x30, x9, [sp, #160]\n"
+    "  msr nzcv, x9\n"
+    "  ldp x18, x29, [sp, #144]\n"
+    "  ldp x16, x17, [sp, #128]\n"
+    "  ldp x14, x15, [sp, #112]\n"
+    "  ldp x12, x13, [sp, #96]\n"
+    "  ldp x10, x11, [sp, #80]\n"
+    "  ldp x8, x9, [sp, #64]\n"
+    "  ldp x6, x7, [sp, #48]\n"
+    "  ldp x4, x5, [sp, #32]\n"
+    "  ldp x2, x3, [sp, #16]\n"
+    "  ldp x0, x1, [sp, #0]\n"
+    "  add sp, sp, #304\n"
+    ".Lload_data_orig:\n"
+    "  adrp x16, g_load_data_orig\n"
+    "  add x16, x16, :lo12:g_load_data_orig\n"
+    "  ldr x16, [x16]\n"
+    "  br x16\n"
     ".previous\n");
 
 namespace {
@@ -1485,6 +1539,7 @@ struct DartProfile {
     uint32_t labelff_misans[3][2];
     uint32_t check_orient_epilogue_va;
     uint32_t on_mode_change_va;
+    uint32_t load_data_va;
     uint32_t static_model_mgr_off;
     uint32_t static_state_mgr_off;
     uint32_t static_grid_ctrl_off;
@@ -1552,7 +1607,7 @@ const DartProfile kDartProfiles[] = {
         {{0x91408f62u, 0xf9438842u}, {0x91408f61u, 0xf9438821u}, {0x91408f62u, 0xf9438842u}},
         {{0x9141d362u, 0xf947c042u}, {0x9141d361u, 0xf947c021u}, {0x9141d362u, 0xf947c042u}},
         {{0x9141d362u, 0xf947c042u}, {0x9141d361u, 0xf947c021u}, {0x9141d362u, 0xf947c042u}},
-        0u, 0u, 0u, 0u, 0u, 0u, 0u,
+        0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
         0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
         0u, 0u, 0u,
     },
@@ -1574,7 +1629,7 @@ const DartProfile kDartProfiles[] = {
         {{0x91406764u, 0xf9416884u}, {0x91406761u, 0xf9416821u}, {0x91406764u, 0xf9416884u}},
         {{0x9141e364u, 0xf945b884u}, {0x9141e361u, 0xf945b821u}, {0x9141e364u, 0xf945b884u}},
         {{0x91421364u, 0xf9430c84u}, {0x91421361u, 0xf9430c21u}, {0x91421364u, 0xf9430c84u}},
-        0u, 0u, 0u, 0u, 0u, 0u, 0u,
+        0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
         0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
         0xa88fa0u, 0xa88c9cu, 0xa88d30u,
     },
@@ -1598,6 +1653,7 @@ const DartProfile kDartProfiles[] = {
         {{0x91421364u, 0xf942b484u}, {0x91421361u, 0xf942b421u}, {0x91421364u, 0xf942b484u}},
         0xa7b330u,
         0x1a0cdc0u,
+        0x1a0d598u,
         0x2680u,
         0x2688u,
         0x2898u,
@@ -1698,7 +1754,7 @@ bool match_words(const uint32_t *actual, const uint32_t *expected, size_t count)
 }
 
 constexpr uint32_t kVaCacheMagic = 0x4B504144u; // "KPAD"
-constexpr uint32_t kVaCacheVersion = 3u;
+constexpr uint32_t kVaCacheVersion = 4u;
 
 struct VaCacheHeader {
     uint32_t magic;
@@ -1775,6 +1831,7 @@ void populate_resolved_from_static(const DartProfile &p, ResolvedProfile *out) {
     out->labelsz_c_va = p.labelsz_c_va;
     out->check_orient_epilogue_va = p.check_orient_epilogue_va;
     out->on_mode_change_va = p.on_mode_change_va;
+    out->load_data_va = p.load_data_va;
     out->static_model_mgr_off = p.static_model_mgr_off;
     out->static_state_mgr_off = p.static_state_mgr_off;
     out->static_grid_ctrl_off = p.static_grid_ctrl_off;
@@ -2626,6 +2683,8 @@ void install_dart_census() {
                 g_resolved.get_db_orient_key_va = scanned.get_db_orient_key_va;
             if (!g_resolved.save_db_orient_va)
                 g_resolved.save_db_orient_va = scanned.save_db_orient_va;
+            if (!g_resolved.load_data_va)
+                g_resolved.load_data_va = scanned.load_data_va;
             g_resolved.w500_pool_off = scanned.w500_pool_off;
             g_resolved.w600_pool_off = scanned.w600_pool_off;
             g_resolved.w700_pool_off = scanned.w700_pool_off;
@@ -2692,7 +2751,22 @@ void install_dart_census() {
         install_rowcol_patches(bases[b]);
         install_dockicon_patches(bases[b], min_vas[b], max_vas[b]);
         install_pdock_splices(bases[b]);
-        if (g_split_en) install_orient_reload_splice(bases[b]);
+        if (g_split_en) {
+            install_orient_reload_splice(bases[b]);
+            if (!g_static_state_mgr_off) g_static_state_mgr_off = g_resolved.static_state_mgr_off;
+            if (!g_static_grid_ctrl_off) g_static_grid_ctrl_off = g_resolved.static_grid_ctrl_off;
+            if (g_resolved.load_data_va) {
+                void *ld_target = reinterpret_cast<void *>(bases[b] + g_resolved.load_data_va);
+                if (*reinterpret_cast<const uint32_t *>(ld_target) == kDartPrologueWord) {
+                    void *original = nullptr;
+                    if (dart_clone_hook(ld_target, reinterpret_cast<void *>(hc_load_data_entry),
+                                        &original, "LauncherModelManager.loadData") &&
+                        !g_load_data_orig) {
+                        g_load_data_orig = original;
+                    }
+                }
+            }
+        }
 
         if (g_cfg_en && g_resolved.build_children_va) {
             void *target = reinterpret_cast<void *>(bases[b] + g_resolved.build_children_va);
@@ -2852,6 +2926,48 @@ struct HotSwapState {
 HotSwapState g_hs;
 
 } // namespace
+
+extern "C" void kpad_pre_load_data(uint64_t x26, uint64_t x28) {
+    if (!g_split_en || x26 <= 0x10000) return;
+    auto is_bad = [](uint64_t p) -> bool { return p < 0x10000 || (p & 1u) != 0; };
+    auto decompress = [&](uint32_t low) -> uint64_t {
+        if (low == 0) return 0;
+        return (x28 << 32) | static_cast<uint64_t>(low);
+    };
+    auto r32 = [](uint64_t p, int off) -> uint32_t {
+        return *reinterpret_cast<const uint32_t *>(p + off);
+    };
+    auto r64 = [](uint64_t p, int off) -> int64_t {
+        return *reinterpret_cast<const int64_t *>(p + off);
+    };
+    auto rptr = [&](uint64_t p, int off) -> uint64_t { return decompress(r32(p, off)); };
+
+    const uint64_t statics = *reinterpret_cast<const uint64_t *>(x26 + 0x78);
+    if (statics < 0x10000) return;
+    const uint64_t state_mgr = g_static_state_mgr_off
+                                   ? *reinterpret_cast<const uint64_t *>(statics + g_static_state_mgr_off)
+                                   : 0;
+    const uint64_t grid_ctrl = g_static_grid_ctrl_off
+                                   ? *reinterpret_cast<const uint64_t *>(statics + g_static_grid_ctrl_off)
+                                   : 0;
+    if (is_bad(state_mgr) || is_bad(grid_ctrl)) return;
+
+    const uint64_t mode_rx = rptr(state_mgr, 0x6f);
+    if (is_bad(mode_rx)) return;
+    const uint64_t mode_obj = rptr(mode_rx, 0x13);
+    if (is_bad(mode_obj)) return;
+    const int64_t mode_idx = r64(mode_obj, 0x07);
+
+    const uint64_t cfg_rx = rptr(grid_ctrl, 0x2f);
+    if (is_bad(cfg_rx)) return;
+    const uint64_t cfg_obj = rptr(cfg_rx, 0x13);
+    if (is_bad(cfg_obj)) return;
+    const int64_t new_cols = r64(cfg_obj, 0x1b);
+
+    if (new_cols == 4 || new_cols == 6) {
+        kpad_split_pre_load(new_cols, mode_idx);
+    }
+}
 
 extern "C" void kpad_orient_dispatch(DartRegs *regs, HotSwapCall *out) {
     memset(out, 0, sizeof(*out));

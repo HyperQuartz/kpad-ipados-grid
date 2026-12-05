@@ -735,6 +735,14 @@ stur d0,[x29,#-0x58]                                             ← 第 4 条�
    - 在 `kpad_orient_dispatch` 中新增 `kPhaseGetOrientKey`、`kPhaseSaveOrientPref`、`kPhaseColdSyncKey`、`kPhaseColdSyncSave` 阶段，调用 Dart `GridController.getDbDataOrientationPreKey` / `saveDbDataOrientationValue` 将 `is_vertical_data_in_db_on_*_mode` 与当前活动布局对齐；当 Dart 侧不可用时自动回退到 `kpad_split_sync_pref_xml` 直接同步偏好 XML。
    - `split_layout.cpp` 启动时检查数据库 `spanX` / `cellX` 越界（`max_col_extent()`）并执行冷启动自愈（日志 `split: cold-start self-healed ...`），消除升级/切屏后残留错位。
 
+### 23. 冷启动 `loadData` 抢跑对齐与横屏第 2 页第 5/6 列护栏（v1.4.1，2026-12-05）
+
+- **问题根因**：横屏 `6×5` 下重启设备时，桌面冷启动初期可能先以竖屏 `4×6` 触发 `LauncherModelManager.loadData`，随后才回调 `checkPadDataOrientationWhenLoading`。原厂 `DataClassifier.flushPosInvalidItems` 会在 `loadData` 末尾提前把 `cellX >= 4` 的图标（如第 2 页 `(4,0)`、` (5,0)`）驱逐挤入前 4 列并写回数据库，导致随后的冷启动切屏把被挤坏的坐标当成横屏基线覆盖进 sidecar。
+- **根治方案**：
+  - `dart_scanner.cpp` 新增 `LauncherModelManager.loadData` 24-word 特征扫描（`load_data_va`，`kVaCacheVersion` 升至 `4`）。
+  - `hyos_probe.cpp` 在 `LauncherModelManager.loadData` 入口挂钩 `hc_load_data_entry` -> `kpad_pre_load_data` -> `kpad_split_pre_load`，在桌面读取 SQLite 之前先完成跨方向数据库与 `is_vertical_data_in_db_on_*_mode` 预对齐，彻底避免 `flushPosInvalidItems` 误驱逐。
+  - `split_layout.cpp` 在冷启动 Case C 额外增加 `protect_old_sidecar` 护栏：若旧方向 sidecar 原有第 5/6 列（或竖屏第 6 行）图标而当前活动库已被截断，则拒绝覆盖旧方向 sidecar。
+
 
 
 

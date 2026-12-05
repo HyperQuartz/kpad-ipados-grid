@@ -22,6 +22,7 @@ struct ResolvedProfile {
     uint32_t labelsz_c_va;
     uint32_t check_orient_epilogue_va;
     uint32_t on_mode_change_va;
+    uint32_t load_data_va;
     uint32_t static_model_mgr_off;
     uint32_t static_state_mgr_off;
     uint32_t static_grid_ctrl_off;

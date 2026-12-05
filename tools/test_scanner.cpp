@@ -75,7 +75,7 @@ int main(int argc, char **argv) {
         std::string path;
         uint32_t build_children, indspace, pad_rows, phone_cols, orient_reflow, snap,
             dock_grid_cfg, toppad, labelsz_h, labelsz_c, dock_iconh, calc_hmargin, calc_minh;
-        uint32_t check_orient_epi, on_mode_change, static_model_mgr, static_state_mgr,
+        uint32_t check_orient_epi, on_mode_change, load_data, static_model_mgr, static_state_mgr,
             static_grid_ctrl, static_ws_ctrl, static_model_proc;
         uint32_t ws_gen, ws_add, ws_reord, ws_bind, rx_add, rx_ref, cell_occ, proc_reb;
         uint32_t get_key, save_db, w500_off, w600_off, misans_off;
@@ -88,7 +88,7 @@ int main(int argc, char **argv) {
             resolve_path("8604_libapp.so", "d:/Harness/kpad-ipados-grid/build/apk/libapp.so"),
             0x14df160u, 0x14eca74u, 0x1b999ccu, 0x1b9b0d4u, 0x918194u, 0xd0f4d0u,
             0x9e32dcu, 0x14106d8u, 0xa8ca18u, 0xa9836cu, 0x9e6df8u, 0u, 0x9e6b88u,
-            0u, 0u, 0u, 0u, 0u, 0u, 0u,
+            0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
             0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
             0u, 0u, 0x23708u, 0x23710u, 0x7fb58u, 13,
         },
@@ -97,7 +97,7 @@ int main(int argc, char **argv) {
             resolve_path("308_libapp.so", "d:/Harness/kpad-ipados-grid/build/iconscale/re/libapp.dis.so"),
             0x15d17a0u, 0x15df7d4u, 0x1cabd34u, 0x1cad43cu, 0xa7bb2cu, 0xdd19f4u,
             0x9da2ecu, 0x14f7990u, 0xaebf60u, 0xaf9b5cu, 0xa88fa0u, 0xa88c9cu, 0xa88d30u,
-            0xa7b38cu, 0x1a0e3dcu, 0x2680u, 0x2688u, 0x2898u, 0x2a98u, 0x3490u,
+            0xa7b38cu, 0x1a0e3dcu, 0x1a0ebb4u, 0x2680u, 0x2688u, 0x2898u, 0x2a98u, 0x3490u,
             0x94a200u, 0x949834u, 0x953644u, 0x947f1cu, 0xba90d0u, 0x8d89fcu, 0x9dc52cu, 0xad4c64u,
             0xa7c010u, 0x1a72124u, 0x192c8u, 0x192d0u, 0x84618u, 13,
         },
@@ -106,7 +106,7 @@ int main(int argc, char **argv) {
             resolve_path("311_libapp.so", "C:/Users/17603/.gemini/antigravity/brain/448a10ec-1338-460f-86c4-657270d000a3/scratch/311/libapp.so"),
             0x15d0180u, 0x15de1b4u, 0x1caa26cu, 0x1cab974u, 0xa7bad0u, 0xdd13d0u,
             0x9da2dcu, 0x14f6e0cu, 0xaebee8u, 0xaf9ae4u, 0xa88f44u, 0xa88c40u, 0xa88cd4u,
-            0xa7b330u, 0x1a0cdc0u, 0x2680u, 0x2688u, 0x2898u, 0x2a98u, 0x3490u,
+            0xa7b330u, 0x1a0cdc0u, 0x1a0d598u, 0x2680u, 0x2688u, 0x2898u, 0x2a98u, 0x3490u,
             0x94a1f8u, 0x94982cu, 0x953638u, 0x947f14u, 0xba8c08u, 0x8d89fcu, 0x9dc51cu, 0xad4becu,
             0xa7bfb4u, 0x1a70b0cu, 0x192c8u, 0x192d0u, 0x84568u, 13,
         },
@@ -143,6 +143,7 @@ int main(int argc, char **argv) {
         if (t.on_mode_change) {
             EXPECT_EQ("check_orient_epi", rp.check_orient_epilogue_va, t.check_orient_epi);
             EXPECT_EQ("on_mode_change_va", rp.on_mode_change_va, t.on_mode_change);
+            EXPECT_EQ("load_data_va", rp.load_data_va, t.load_data);
             EXPECT_EQ("static_model_mgr_off", rp.static_model_mgr_off, t.static_model_mgr);
             EXPECT_EQ("static_state_mgr_off", rp.static_state_mgr_off, t.static_state_mgr);
             EXPECT_EQ("static_grid_ctrl_off", rp.static_grid_ctrl_off, t.static_grid_ctrl);

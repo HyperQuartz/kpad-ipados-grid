@@ -34,6 +34,7 @@ struct KpadLiveSnapshot {
 
 extern "C" int kpad_split_on_orient(int64_t new_cols, int64_t mode_idx,
                                     const KpadLiveSnapshot *live_mem);
+extern "C" void kpad_split_pre_load(int64_t new_cols, int64_t mode_idx);
 extern "C" const KpadSwapPlan *kpad_split_get_last_plan();
 extern "C" void kpad_split_mark_hotswap_done(int64_t total_us);
 void kpad_split_set_reset(bool reset);

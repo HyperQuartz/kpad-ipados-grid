@@ -468,9 +468,17 @@ bool scan_libapp_profile(const uint8_t *text_buf, size_t text_size, uint32_t tex
         0xd100c1ef, 0xaa0103e0, 0xf81e83a1, 0xb8437002, 0x8b1c8042, 0xf81f03a2,
         0xd2800003, 0xaa0203e1, 0xf81f83a3, 0x9437db5a, 0xf85ff001, 0xd34c7c21,
     };
+    static constexpr uint32_t kLoadData24[24] = {
+        0xa9bf79fd, 0xaa0f03fd, 0xd101a1ef, 0xf81f83b6, 0xf81f03a1, 0xd28000e1,
+        0x940b6ed4, 0xaa0003e2, 0xf85f03a1, 0xf81e83a2, 0xb800f041, 0xf9402f60,
+        0x97ffdd9c, 0xf9403f40, 0xf9544c00, 0x6b16001f, 0x540001e1, 0xf9403f40,
+        0xf94ef000, 0xf9402370, 0x6b10001f, 0x54000061, 0xf97cc762, 0x940b6b39,
+    };
 
     out->on_mode_change_va =
         find_unique_by_prologue24(text_buf, text_size, text_base_va, kOnModeChange24);
+    out->load_data_va =
+        find_unique_by_prologue24(text_buf, text_size, text_base_va, kLoadData24);
     out->ws_gen_empty_screen_va =
         find_unique_by_prologue24(text_buf, text_size, text_base_va, kWsGenEmpty24);
     out->ws_add_screen_va =
