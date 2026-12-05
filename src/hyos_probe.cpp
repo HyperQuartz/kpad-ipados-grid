@@ -25,8 +25,10 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/system_properties.h>
+#include <time.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdarg>
 #include <cstdint>
@@ -34,7 +36,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <thread>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
 
+#include "dart_scanner.hpp"
+#include "split_layout.hpp"
 #include "zygisk_next_api.h"
 
 #define LOG_TAG "KPAD_HYOS"
@@ -389,6 +396,24 @@ __attribute__((visibility("hidden"))) uint64_t g_dockh_bits = 0;
 __attribute__((visibility("hidden"))) int g_p_dockh_en = 0;
 __attribute__((visibility("hidden"))) uint64_t g_p_dockh_bits = 0;
 
+// Portrait indicator / Dock extras (v1.3.0)
+__attribute__((visibility("hidden"))) int g_p_indh_en = 0;
+__attribute__((visibility("hidden"))) uint64_t g_p_indh_bits = 0;
+__attribute__((visibility("hidden"))) int g_p_dockh_splice_en = 0;
+__attribute__((visibility("hidden"))) uintptr_t g_p_dockh_resume = 0;
+__attribute__((visibility("hidden"))) unsigned long long g_p_dockh_hits = 0;
+__attribute__((visibility("hidden"))) int g_p_dock_hmargin_en = 0;
+__attribute__((visibility("hidden"))) uint64_t g_p_dock_hmargin_bits = 0;
+__attribute__((visibility("hidden"))) uintptr_t g_calc_hmargin_resume = 0;
+__attribute__((visibility("hidden"))) unsigned long long g_p_dock_hmargin_hits = 0;
+__attribute__((visibility("hidden"))) int g_calc_is_port = 0;
+__attribute__((visibility("hidden"))) uint64_t g_port_minw_bits = 0x4079000000000000ULL; // 400.0
+__attribute__((visibility("hidden"))) uint64_t g_port_maxw_bits = 0x4087700000000000ULL; // 750.0
+__attribute__((visibility("hidden"))) int g_p_dock_minh_en = 0;
+__attribute__((visibility("hidden"))) uint64_t g_p_dock_minh_bits = 0;
+__attribute__((visibility("hidden"))) uintptr_t g_calc_minh_resume = 0;
+__attribute__((visibility("hidden"))) unsigned long long g_p_dock_minh_hits = 0;
+
 __attribute__((visibility("hidden"))) int g_dockicon_en = 0;
 __attribute__((visibility("hidden"))) uint64_t g_dockicon_bits = 0;
 __attribute__((visibility("hidden"))) int g_p_dockicon_en = 0;
@@ -442,6 +467,63 @@ __attribute__((visibility("hidden"))) unsigned long long g_labelsz_hits = 0;
 __attribute__((visibility("hidden"))) unsigned long long g_labelsz_applied = 0;
 __attribute__((visibility("hidden"))) double g_labelsz_last = 0;
 
+// Stage 1/2 split-layout orientation reload & synchronous hot-swap state
+__attribute__((visibility("hidden"))) int g_split_en = 0;
+__attribute__((visibility("hidden"))) int g_rotswap_en = 1;
+__attribute__((visibility("hidden"))) int g_hotswap_ready = 0;
+__attribute__((visibility("hidden"))) int32_t g_pending_pop_bytes = 0;
+__attribute__((visibility("hidden"))) uintptr_t g_on_mode_change_addr = 0;
+__attribute__((visibility("hidden"))) uintptr_t g_check_orient_ret_pc = 0;
+__attribute__((visibility("hidden"))) uint32_t g_static_model_mgr_off = 0;
+__attribute__((visibility("hidden"))) uint32_t g_static_state_mgr_off = 0;
+__attribute__((visibility("hidden"))) uint32_t g_static_grid_ctrl_off = 0;
+__attribute__((visibility("hidden"))) uint32_t g_static_ws_ctrl_off = 0;
+__attribute__((visibility("hidden"))) uint32_t g_static_model_proc_off = 0;
+
+__attribute__((visibility("hidden"))) uintptr_t g_ws_gen_empty_screen_addr = 0;
+__attribute__((visibility("hidden"))) uintptr_t g_ws_add_screen_addr = 0;
+__attribute__((visibility("hidden"))) uintptr_t g_ws_reorder_screens_addr = 0;
+__attribute__((visibility("hidden"))) uintptr_t g_ws_bind_screen_removed_addr = 0;
+__attribute__((visibility("hidden"))) uintptr_t g_rxlist_add_addr = 0;
+__attribute__((visibility("hidden"))) uintptr_t g_rx_refresh_addr = 0;
+__attribute__((visibility("hidden"))) uintptr_t g_cell_update_occupied_addr = 0;
+__attribute__((visibility("hidden"))) uintptr_t g_proc_rebuild_region_addr = 0;
+__attribute__((visibility("hidden"))) uintptr_t g_get_db_orient_key_addr = 0;
+__attribute__((visibility("hidden"))) uintptr_t g_save_db_orient_addr = 0;
+
+struct DartRegs {
+    uint64_t x0;
+    uint64_t x15;
+    uint64_t x21;
+    uint64_t x22;
+    uint64_t x26;
+    uint64_t x27;
+    uint64_t x28;
+    uint64_t x29;
+};
+
+enum HotSwapAction : int32_t {
+    kHsReturnNormal = 0,
+    kHsFallbackReload = 1,
+    kHsCallDart = 2,
+};
+
+struct HotSwapCall {
+    int32_t action;
+    int32_t pop_stack_bytes;
+    uint64_t target;
+    uint64_t x1;
+    uint64_t x2;
+    uint64_t x3;
+    uint64_t x4;
+    uint64_t x5;
+    uint64_t x6;
+    uint64_t stack0;
+    uint64_t stack1;
+};
+
+extern "C" void kpad_orient_dispatch(DartRegs *regs, HotSwapCall *out);
+
 __attribute__((visibility("hidden"))) void hc_build_children_entry();
 __attribute__((visibility("hidden"))) void hc_snap_entry();
 __attribute__((visibility("hidden"))) void hc_dock_d0_entry();
@@ -449,6 +531,10 @@ __attribute__((visibility("hidden"))) void hc_dock_d1_entry();
 __attribute__((visibility("hidden"))) void hc_toppad_entry();
 __attribute__((visibility("hidden"))) void hc_labelsz_h_entry();
 __attribute__((visibility("hidden"))) void hc_labelsz_c_entry();
+__attribute__((visibility("hidden"))) void hc_orient_reload_entry();
+__attribute__((visibility("hidden"))) void hc_p_dockh_entry();
+__attribute__((visibility("hidden"))) void hc_calc_hmargin_entry();
+__attribute__((visibility("hidden"))) void hc_calc_minh_entry();
 } // extern "C"
 
 // Dart ABI rules:
@@ -596,6 +682,19 @@ __asm__(
     "  ldr d0, [x9]\n"
     "  stur d0, [x3, #0x33]\n"
     "72:\n"
+    "  adrp x9, g_p_toppad_en\n"
+    "  add x9, x9, :lo12:g_p_toppad_en\n"
+    "  ldr w9, [x9]\n"
+    "  cbz w9, 721f\n"
+    "  ldur w16, [x3, #0x3b]\n"
+    "  add x16, x16, x28, lsl #32\n"
+    "  cmp x16, #0x10000\n"
+    "  b.lo 721f\n"
+    "  adrp x9, g_p_toppad_bits\n"
+    "  add x9, x9, :lo12:g_p_toppad_bits\n"
+    "  ldr d0, [x9]\n"
+    "  stur d0, [x16, #0xf]\n"
+    "721:\n"
     "  adrp x9, g_p_pad_en\n"
     "  add x9, x9, :lo12:g_p_pad_en\n"
     "  ldr w9, [x9]\n"
@@ -635,6 +734,15 @@ __asm__(
     "  ldr d0, [x9]\n"
     "  stur d0, [x3, #0x4b]\n"
     "751:\n"
+    "  adrp x9, g_p_indh_en\n"
+    "  add x9, x9, :lo12:g_p_indh_en\n"
+    "  ldr w9, [x9]\n"
+    "  cbz w9, 752f\n"
+    "  adrp x9, g_p_indh_bits\n"
+    "  add x9, x9, :lo12:g_p_indh_bits\n"
+    "  ldr d0, [x9]\n"
+    "  stur d0, [x3, #0x53]\n"
+    "752:\n"
     "  ldur w16, [x3, #0x6b]\n"
     "  add x16, x16, x28, lsl #32\n"
     "  cmp x16, #0x10000\n"
@@ -770,11 +878,20 @@ __asm__(
     "  adrp x9, g_p_dockh_en\n"
     "  add x9, x9, :lo12:g_p_dockh_en\n"
     "  ldr w9, [x9]\n"
-    "  cbz w9, 81f\n"
+    "  cbz w9, 831f\n"
     "  adrp x9, g_p_dockh_bits\n"
     "  add x9, x9, :lo12:g_p_dockh_bits\n"
     "  ldr d2, [x9]\n"
     "  stur d2, [x0, #0x4b]\n"
+    "831:\n"
+    "  adrp x9, g_p_indh_en\n"
+    "  add x9, x9, :lo12:g_p_indh_en\n"
+    "  ldr w9, [x9]\n"
+    "  cbz w9, 81f\n"
+    "  adrp x9, g_p_indh_bits\n"
+    "  add x9, x9, :lo12:g_p_indh_bits\n"
+    "  ldr d2, [x9]\n"
+    "  stur d2, [x0, #0x53]\n"
     "81:\n"
     "  adrp x9, g_snap_applied\n"
     "  add x9, x9, :lo12:g_snap_applied\n"
@@ -978,6 +1095,155 @@ __asm__(
     "  ldr x16, [x16]\n"
     "  br x16\n"
 
+    // --- Portrait Dock iconHeight splice (HotSeatsConstants2.iconHeight) ---
+    ".p2align 4\n"
+    ".global hc_p_dockh_entry\n"
+    "hc_p_dockh_entry:\n"
+    "  add x17, x27, #0x21, lsl #12\n"
+    "  ldr d2, [x17, #0x7f8]\n"
+    "  fmul d0, d1, d2\n"
+    "  sub sp, sp, #48\n"
+    "  stp x9, x10, [sp, #0]\n"
+    "  mrs x9, nzcv\n"
+    "  str x9, [sp, #16]\n"
+    "  stp d3, d4, [sp, #24]\n"
+    "  adrp x9, g_p_dockh_splice_en\n"
+    "  add x9, x9, :lo12:g_p_dockh_splice_en\n"
+    "  ldr w9, [x9]\n"
+    "  cbz w9, 9f\n"
+    "  cmp x0, #0x10000\n"
+    "  b.lo 9f\n"
+    "  ldur d3, [x0, #0x2b]\n"
+    "  adrp x9, g_cfg_min_bits\n"
+    "  add x9, x9, :lo12:g_cfg_min_bits\n"
+    "  ldr d4, [x9]\n"
+    "  fcmp d3, d4\n"
+    "  b.le 9f\n"
+    "  ldur x10, [x0, #0x1b]\n"
+    "  cmp x10, #4\n"
+    "  b.ne 9f\n"
+    "  adrp x9, g_p_dockh_bits\n"
+    "  add x9, x9, :lo12:g_p_dockh_bits\n"
+    "  ldr d0, [x9]\n"
+    "  adrp x9, g_p_dockh_hits\n"
+    "  add x9, x9, :lo12:g_p_dockh_hits\n"
+    "  ldr x10, [x9]\n"
+    "  add x10, x10, #1\n"
+    "  str x10, [x9]\n"
+    "9:\n"
+    "  ldp d3, d4, [sp, #24]\n"
+    "  ldr x9, [sp, #16]\n"
+    "  msr nzcv, x9\n"
+    "  ldp x9, x10, [sp, #0]\n"
+    "  add sp, sp, #48\n"
+    "  mov x15, x29\n"
+    "  adrp x16, g_p_dockh_resume\n"
+    "  add x16, x16, :lo12:g_p_dockh_resume\n"
+    "  ldr x16, [x16]\n"
+    "  br x16\n"
+
+    // --- Portrait Dock horizontal margin splice (HotseatLayoutCalculator.calculate) ---
+    // d0 = available width, d1 live, d2 = horizontal margin. Portrait when 400 < d0 < 750.
+    ".p2align 4\n"
+    ".global hc_calc_hmargin_entry\n"
+    "hc_calc_hmargin_entry:\n"
+    "  add x17, x27, #0x1b, lsl #12\n"
+    "  ldr d2, [x17, #0x338]\n"
+    "  sub sp, sp, #48\n"
+    "  stp x9, x10, [sp, #0]\n"
+    "  mrs x9, nzcv\n"
+    "  str x9, [sp, #16]\n"
+    "  stp d4, d5, [sp, #24]\n"
+    "  mov w10, #0\n"
+    "  adrp x9, g_port_minw_bits\n"
+    "  add x9, x9, :lo12:g_port_minw_bits\n"
+    "  ldr d4, [x9]\n"
+    "  fcmp d0, d4\n"
+    "  b.le 8f\n"
+    "  adrp x9, g_port_maxw_bits\n"
+    "  add x9, x9, :lo12:g_port_maxw_bits\n"
+    "  ldr d4, [x9]\n"
+    "  fcmp d0, d4\n"
+    "  b.ge 8f\n"
+    "  mov w10, #1\n"
+    "8:\n"
+    "  adrp x9, g_calc_is_port\n"
+    "  add x9, x9, :lo12:g_calc_is_port\n"
+    "  str w10, [x9]\n"
+    "  cbz w10, 9f\n"
+    "  adrp x9, g_p_dock_hmargin_en\n"
+    "  add x9, x9, :lo12:g_p_dock_hmargin_en\n"
+    "  ldr w9, [x9]\n"
+    "  cbz w9, 9f\n"
+    "  adrp x9, g_p_dock_hmargin_bits\n"
+    "  add x9, x9, :lo12:g_p_dock_hmargin_bits\n"
+    "  ldr d2, [x9]\n"
+    "  adrp x9, g_p_dock_hmargin_hits\n"
+    "  add x9, x9, :lo12:g_p_dock_hmargin_hits\n"
+    "  ldr x10, [x9]\n"
+    "  add x10, x10, #1\n"
+    "  str x10, [x9]\n"
+    "9:\n"
+    "  ldp d4, d5, [sp, #24]\n"
+    "  ldr x9, [sp, #16]\n"
+    "  msr nzcv, x9\n"
+    "  ldp x9, x10, [sp, #0]\n"
+    "  add sp, sp, #48\n"
+    "  fsub d3, d0, d2\n"
+    "  eor v0.16b, v0.16b, v0.16b\n"
+    "  adrp x16, g_calc_hmargin_resume\n"
+    "  add x16, x16, :lo12:g_calc_hmargin_resume\n"
+    "  ldr x16, [x16]\n"
+    "  br x16\n"
+
+    // --- Portrait Dock min scaled height splice (HotseatLayoutCalculator.calculate) ---
+    // d1 = default cell height, d2 = scale, d4 = d1*d2 (floored to pdockminh in Portrait).
+    ".p2align 4\n"
+    ".global hc_calc_minh_entry\n"
+    "hc_calc_minh_entry:\n"
+    "  ldur x0, [x29, #-0x10]\n"
+    "  ldur d1, [x0, #0xf]\n"
+    "  ldur d2, [x29, #-0x30]\n"
+    "  fmul d4, d1, d2\n"
+    "  sub sp, sp, #48\n"
+    "  stp x9, x10, [sp, #0]\n"
+    "  mrs x9, nzcv\n"
+    "  str x9, [sp, #16]\n"
+    "  str d5, [sp, #24]\n"
+    "  adrp x9, g_calc_is_port\n"
+    "  add x9, x9, :lo12:g_calc_is_port\n"
+    "  ldr w9, [x9]\n"
+    "  cbz w9, 9f\n"
+    "  adrp x9, g_p_dock_minh_en\n"
+    "  add x9, x9, :lo12:g_p_dock_minh_en\n"
+    "  ldr w9, [x9]\n"
+    "  cbz w9, 9f\n"
+    "  adrp x9, g_p_dock_minh_bits\n"
+    "  add x9, x9, :lo12:g_p_dock_minh_bits\n"
+    "  ldr d5, [x9]\n"
+    "  fcmp d5, d1\n"
+    "  b.le 1f\n"
+    "  mov v5.16b, v1.16b\n"
+    "1:\n"
+    "  fcmp d4, d5\n"
+    "  b.ge 9f\n"
+    "  mov v4.16b, v5.16b\n"
+    "  adrp x9, g_p_dock_minh_hits\n"
+    "  add x9, x9, :lo12:g_p_dock_minh_hits\n"
+    "  ldr x10, [x9]\n"
+    "  add x10, x10, #1\n"
+    "  str x10, [x9]\n"
+    "9:\n"
+    "  ldr d5, [sp, #24]\n"
+    "  ldr x9, [sp, #16]\n"
+    "  msr nzcv, x9\n"
+    "  ldp x9, x10, [sp, #0]\n"
+    "  add sp, sp, #48\n"
+    "  adrp x16, g_calc_minh_resume\n"
+    "  add x16, x16, :lo12:g_calc_minh_resume\n"
+    "  ldr x16, [x16]\n"
+    "  br x16\n"
+
     // --- Label font size splices (TextSizeConfigHandler / TextSizeConfig) ---
     ".p2align 4\n"
     ".global hc_labelsz_h_entry\n"
@@ -1063,6 +1329,135 @@ __asm__(
     "  mov x15, x29\n"
     "  ldp x29, x30, [x15], #0x10\n"
     "  ret\n"
+
+    // --- Orientation layout hot-swap / reload trampoline (checkPadDataOrientationWhenLoading epilogue) ---
+    ".p2align 4\n"
+    ".global hc_orient_reload_entry\n"
+    "hc_orient_reload_entry:\n"
+    "  adrp x9, g_split_en\n"
+    "  add x9, x9, :lo12:g_split_en\n"
+    "  ldr w9, [x9]\n"
+    "  cbz w9, .Lsplit_normal_ret\n"
+    "  adrp x10, g_pending_pop_bytes\n"
+    "  add x10, x10, :lo12:g_pending_pop_bytes\n"
+    "  ldr w9, [x10]\n"
+    "  cbz w9, .Lno_pending_pop\n"
+    "  add x15, x15, x9\n"
+    "  str wzr, [x10]\n"
+    ".Lno_pending_pop:\n"
+
+    // C stack frame:
+    //   [sp, #0..#64):    DartRegs (x0, x15, x21, x22, x26, x27, x28, x29)
+    //   [sp, #64..#144):  HotSwapCall
+    //   [sp, #144..#320): x0..x18, x30, x29, nzcv
+    //   [sp, #320..#832): q0..q31
+    "  sub sp, sp, #864\n"
+    "  stp x0, x1, [sp, #144]\n"
+    "  stp x2, x3, [sp, #160]\n"
+    "  stp x4, x5, [sp, #176]\n"
+    "  stp x6, x7, [sp, #192]\n"
+    "  stp x8, x9, [sp, #208]\n"
+    "  stp x10, x11, [sp, #224]\n"
+    "  stp x12, x13, [sp, #240]\n"
+    "  stp x14, x15, [sp, #256]\n"
+    "  stp x16, x17, [sp, #272]\n"
+    "  stp x18, x30, [sp, #288]\n"
+    "  mrs x9, nzcv\n"
+    "  stp x29, x9, [sp, #304]\n"
+    "  stp q0, q1, [sp, #320]\n"
+    "  stp q2, q3, [sp, #352]\n"
+    "  stp q4, q5, [sp, #384]\n"
+    "  stp q6, q7, [sp, #416]\n"
+    "  stp q8, q9, [sp, #448]\n"
+    "  stp q10, q11, [sp, #480]\n"
+    "  stp q12, q13, [sp, #512]\n"
+    "  stp q14, q15, [sp, #544]\n"
+    "  stp q16, q17, [sp, #576]\n"
+    "  stp q18, q19, [sp, #608]\n"
+    "  stp q20, q21, [sp, #640]\n"
+    "  stp q22, q23, [sp, #672]\n"
+    "  stp q24, q25, [sp, #704]\n"
+    "  stp q26, q27, [sp, #736]\n"
+    "  stp q28, q29, [sp, #768]\n"
+    "  stp q30, q31, [sp, #800]\n"
+
+    "  stp x0, x15, [sp, #0]\n"
+    "  stp x21, x22, [sp, #16]\n"
+    "  stp x26, x27, [sp, #32]\n"
+    "  stp x28, x29, [sp, #48]\n"
+
+    "  mov x0, sp\n"
+    "  add x1, sp, #64\n"
+    "  bl kpad_orient_dispatch\n"
+
+    "  ldp q0, q1, [sp, #320]\n"
+    "  ldp q2, q3, [sp, #352]\n"
+    "  ldp q4, q5, [sp, #384]\n"
+    "  ldp q6, q7, [sp, #416]\n"
+    "  ldp q8, q9, [sp, #448]\n"
+    "  ldp q10, q11, [sp, #480]\n"
+    "  ldp q12, q13, [sp, #512]\n"
+    "  ldp q14, q15, [sp, #544]\n"
+    "  ldp q16, q17, [sp, #576]\n"
+    "  ldp q18, q19, [sp, #608]\n"
+    "  ldp q20, q21, [sp, #640]\n"
+    "  ldp q22, q23, [sp, #672]\n"
+    "  ldp q24, q25, [sp, #704]\n"
+    "  ldp q26, q27, [sp, #736]\n"
+    "  ldp q28, q29, [sp, #768]\n"
+    "  ldp q30, q31, [sp, #800]\n"
+    "  ldp x29, x9, [sp, #304]\n"
+    "  msr nzcv, x9\n"
+    "  ldp x0, x1, [sp, #144]\n"
+    "  ldp x2, x3, [sp, #160]\n"
+    "  ldp x4, x5, [sp, #176]\n"
+    "  ldp x6, x7, [sp, #192]\n"
+    "  ldp x8, x9, [sp, #208]\n"
+    "  ldp x10, x11, [sp, #224]\n"
+    "  ldp x12, x13, [sp, #240]\n"
+    "  ldp x14, x15, [sp, #256]\n"
+    "  ldp x18, x30, [sp, #288]\n"
+
+    "  ldr w9, [sp, #64]\n"      // action
+    "  cbz w9, .Lsplit_restore_ret\n"
+    "  cmp w9, #1\n"
+    "  b.eq .Lsplit_fallback_reload\n"
+
+    // action == 2: kHsCallDart
+    "  ldr w10, [sp, #68]\n"     // pop_stack_bytes
+    "  cbz w10, .Lcall_no_stack\n"
+    "  sub x15, x15, #16\n"
+    "  ldp x11, x12, [sp, #128]\n"// stack0, stack1
+    "  stp x11, x12, [x15]\n"
+    "  adrp x13, g_pending_pop_bytes\n"
+    "  add x13, x13, :lo12:g_pending_pop_bytes\n"
+    "  str w10, [x13]\n"
+    ".Lcall_no_stack:\n"
+    "  ldp x1, x2, [sp, #80]\n"
+    "  ldp x3, x4, [sp, #96]\n"
+    "  ldp x5, x6, [sp, #112]\n"
+    "  ldr x16, [sp, #72]\n"     // target
+    "  adrp x17, g_check_orient_ret_pc\n"
+    "  add x17, x17, :lo12:g_check_orient_ret_pc\n"
+    "  ldr x30, [x17]\n"
+    "  add sp, sp, #864\n"
+    "  br x16\n"
+
+    ".Lsplit_fallback_reload:\n"
+    "  ldp x1, x2, [sp, #80]\n"
+    "  ldr x16, [sp, #72]\n"
+    "  add sp, sp, #864\n"
+    "  mov x15, x29\n"
+    "  ldp x29, x30, [x15], #0x10\n"
+    "  br x16\n"
+
+    ".Lsplit_restore_ret:\n"
+    "  add sp, sp, #864\n"
+    ".Lsplit_normal_ret:\n"
+    "  mov x0, x22\n"
+    "  mov x15, x29\n"
+    "  ldp x29, x30, [x15], #0x10\n"
+    "  ret\n"
     ".previous\n");
 
 namespace {
@@ -1088,6 +1483,26 @@ struct DartProfile {
     uint32_t labelwt_w600[3][2];
     uint32_t labelff_stock[3][2];
     uint32_t labelff_misans[3][2];
+    uint32_t check_orient_epilogue_va;
+    uint32_t on_mode_change_va;
+    uint32_t static_model_mgr_off;
+    uint32_t static_state_mgr_off;
+    uint32_t static_grid_ctrl_off;
+    uint32_t launcher_check_db_orient_va;
+    uint32_t launcher_check_db_orient_call_va;
+    uint32_t static_ws_ctrl_off;
+    uint32_t static_model_proc_off;
+    uint32_t ws_gen_empty_screen_va;
+    uint32_t ws_add_screen_va;
+    uint32_t ws_reorder_screens_va;
+    uint32_t ws_bind_screen_removed_va;
+    uint32_t rxlist_add_va;
+    uint32_t rx_refresh_va;
+    uint32_t cell_update_occupied_va;
+    uint32_t proc_rebuild_region_va;
+    uint32_t dock_iconh_va;
+    uint32_t calc_hmargin_va;
+    uint32_t calc_minh_va;
 };
 
 constexpr uint32_t kToppadWords[4] = {0xf85f03a4u, 0xb843b082u, 0x8b1c8042u, 0xfc40f040u};
@@ -1109,6 +1524,14 @@ constexpr uint32_t kSnapWords[5] = {0xb846b001u, 0x8b1c8021u, 0xfc417020u, 0xfc1
                                     0xfc42b001u};
 constexpr uint32_t kDockGridCfgSig[5] = {0xb846b001u, 0x8b1c8021u, 0xfc417020u, 0x6e211c21u,
                                          0x1e612000u};
+constexpr uint32_t kCheckOrientEpilogueWords[4] = {0xaa1603e0u, 0xaa1d03efu, 0xa8c179fdu,
+                                                   0xd65f03c0u};
+constexpr uint32_t kRetInsn = 0xD65F03C0u;
+constexpr uint32_t kDockIconHWords[4] = {0x91408771u, 0xfd43fe22u, 0x1e620820u, 0xaa1d03efu};
+constexpr uint32_t kCalcHMarginWords[4] = {0x91406f71u, 0xfd419e22u, 0x1e623803u, 0x6e201c00u};
+constexpr uint32_t kCalcMinHWords[4] = {0xf85f03a0u, 0xfc40f001u, 0xfc5d03a2u, 0x1e620824u};
+constexpr uint32_t kLauncherCheckDbOrientWords[4] = {0xa9ba7bfdu, 0xa9016ffcu, 0xa90267fau,
+                                                       0xa9035ff8u};
 
 const DartProfile kDartProfiles[] = {
     {
@@ -1129,6 +1552,9 @@ const DartProfile kDartProfiles[] = {
         {{0x91408f62u, 0xf9438842u}, {0x91408f61u, 0xf9438821u}, {0x91408f62u, 0xf9438842u}},
         {{0x9141d362u, 0xf947c042u}, {0x9141d361u, 0xf947c021u}, {0x9141d362u, 0xf947c042u}},
         {{0x9141d362u, 0xf947c042u}, {0x9141d361u, 0xf947c021u}, {0x9141d362u, 0xf947c042u}},
+        0u, 0u, 0u, 0u, 0u, 0u, 0u,
+        0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
+        0u, 0u, 0u,
     },
     {
         "8.01.03.308",
@@ -1148,10 +1574,54 @@ const DartProfile kDartProfiles[] = {
         {{0x91406764u, 0xf9416884u}, {0x91406761u, 0xf9416821u}, {0x91406764u, 0xf9416884u}},
         {{0x9141e364u, 0xf945b884u}, {0x9141e361u, 0xf945b821u}, {0x9141e364u, 0xf945b884u}},
         {{0x91421364u, 0xf9430c84u}, {0x91421361u, 0xf9430c21u}, {0x91421364u, 0xf9430c84u}},
+        0u, 0u, 0u, 0u, 0u, 0u, 0u,
+        0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
+        0xa88fa0u, 0xa88c9cu, 0xa88d30u,
+    },
+    {
+        "8.01.03.311",
+        0x15d0180u,
+        0x15de1b4u,
+        0x1caa26cu,
+        0x1cab974u,
+        0xa7bad0u,
+        0xdd13d0u,
+        0x9da2dcu,
+        0x14f6e0cu,
+        0xaebee8u,
+        0xaf9ae4u,
+        {0x154e350u, 0x1577b60u, 0x158f4d0u},
+        {{0x91404764u, 0xf9458c84u}, {0x91404761u, 0xf9458c21u}, {0x91404764u, 0xf9458c84u}},
+        {{0x91406764u, 0xf9416484u}, {0x91406761u, 0xf9416421u}, {0x91406764u, 0xf9416484u}},
+        {{0x91406764u, 0xf9416884u}, {0x91406761u, 0xf9416821u}, {0x91406764u, 0xf9416884u}},
+        {{0x9141e364u, 0xf9456084u}, {0x9141e361u, 0xf9456021u}, {0x9141e364u, 0xf9456084u}},
+        {{0x91421364u, 0xf942b484u}, {0x91421361u, 0xf942b421u}, {0x91421364u, 0xf942b484u}},
+        0xa7b330u,
+        0x1a0cdc0u,
+        0x2680u,
+        0x2688u,
+        0x2898u,
+        0x9699f0u,
+        0x7ebc08u,
+        0x2a98u,
+        0x3490u,
+        0x94a1f8u,
+        0x94982cu,
+        0x953638u,
+        0x947f14u,
+        0xba8c08u,
+        0x8d89fcu,
+        0x9dc51cu,
+        0xad4becu,
+        0xa88f44u,
+        0xa88c40u,
+        0xa88cd4u,
     },
 };
 
 const DartProfile *g_active_profile = nullptr;
+ResolvedProfile g_resolved{};
+char g_profile_name[64] = "none";
 uintptr_t g_hooks_base = 0;
 size_t g_max_exec_va = 0;
 
@@ -1165,6 +1635,7 @@ unsigned long long g_labelff_patches = 0;
 
 int g_orient_noreflow_en = 0;
 unsigned long long g_orient_noreflow_patches = 0;
+unsigned long long g_db_noreflow_patches = 0;
 unsigned long long g_rowcol_patches = 0;
 
 struct ImageBaseCtx {
@@ -1198,8 +1669,138 @@ int find_libapp_cb(struct dl_phdr_info *info, size_t, void *data) {
     return 0;
 }
 
+int find_libapp_launcher_cb(struct dl_phdr_info *info, size_t, void *data) {
+    ImageBaseCtx *ctx = static_cast<ImageBaseCtx *>(data);
+    const char *name = info->dlpi_name ? info->dlpi_name : "";
+    if (!name[0] || !strstr(name, "libapp_launcher.so")) return 0;
+    if (ctx->count < 4) {
+        ctx->bases[ctx->count] = static_cast<uintptr_t>(info->dlpi_addr);
+        size_t min_va = SIZE_MAX;
+        size_t max_va = 0;
+        for (int i = 0; i < info->dlpi_phnum; ++i) {
+            const ElfW(Phdr) &ph = info->dlpi_phdr[i];
+            if (ph.p_type == PT_LOAD && (ph.p_flags & PF_X)) {
+                size_t start = static_cast<size_t>(ph.p_vaddr);
+                size_t end = static_cast<size_t>(ph.p_vaddr + ph.p_memsz);
+                if (start < min_va) min_va = start;
+                if (end > max_va) max_va = end;
+            }
+        }
+        ctx->min_exec_va[ctx->count] = (min_va == SIZE_MAX) ? 0 : min_va;
+        ctx->max_exec_va[ctx->count] = max_va;
+        ++ctx->count;
+    }
+    return 0;
+}
+
 bool match_words(const uint32_t *actual, const uint32_t *expected, size_t count) {
     return memcmp(actual, expected, count * sizeof(uint32_t)) == 0;
+}
+
+constexpr uint32_t kVaCacheMagic = 0x4B504144u; // "KPAD"
+constexpr uint32_t kVaCacheVersion = 3u;
+
+struct VaCacheHeader {
+    uint32_t magic;
+    uint32_t version;
+    uint64_t exec_size;
+    uint64_t head_hash;
+    uint64_t mid_hash;
+    uint64_t tail_hash;
+    ResolvedProfile profile;
+};
+
+uint64_t fnv1a_64(const uint8_t *data, size_t len) {
+    uint64_t h = 14695981039346656037ULL;
+    for (size_t i = 0; i < len; ++i) {
+        h ^= data[i];
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+
+void compute_exec_hashes(const uint8_t *exec_ptr, size_t exec_size, uint64_t *h_head,
+                         uint64_t *h_mid, uint64_t *h_tail) {
+    const size_t slice = exec_size < 4096 ? exec_size : 4096;
+    const size_t mid_off = exec_size > slice ? (exec_size - slice) / 2 : 0;
+    const size_t tail_off = exec_size > slice ? (exec_size - slice) : 0;
+    *h_head = fnv1a_64(exec_ptr, slice);
+    *h_mid = fnv1a_64(exec_ptr + mid_off, slice);
+    *h_tail = fnv1a_64(exec_ptr + tail_off, slice);
+}
+
+bool load_va_cache(const uint8_t *exec_ptr, size_t exec_size, ResolvedProfile *out) {
+    FILE *fp = fopen("/data/user_de/0/com.miui.home/files/kpad_va_cache.bin", "rbe");
+    if (!fp) return false;
+    VaCacheHeader hdr{};
+    bool ok = fread(&hdr, 1, sizeof(hdr), fp) == sizeof(hdr);
+    fclose(fp);
+    if (!ok || hdr.magic != kVaCacheMagic || hdr.version != kVaCacheVersion) return false;
+    if (hdr.exec_size != exec_size) return false;
+    uint64_t h0 = 0, h1 = 0, h2 = 0;
+    compute_exec_hashes(exec_ptr, exec_size, &h0, &h1, &h2);
+    if (hdr.head_hash != h0 || hdr.mid_hash != h1 || hdr.tail_hash != h2) return false;
+    *out = hdr.profile;
+    return out->build_children_va != 0 && out->toppad_va != 0 && out->snap_va != 0;
+}
+
+void save_va_cache(const uint8_t *exec_ptr, size_t exec_size, const ResolvedProfile &prof) {
+    mkdir("/data/user_de/0/com.miui.home/files", 0700);
+    const char *tmp = "/data/user_de/0/com.miui.home/files/kpad_va_cache.bin.tmp";
+    const char *dst = "/data/user_de/0/com.miui.home/files/kpad_va_cache.bin";
+    FILE *fp = fopen(tmp, "wbe");
+    if (!fp) return;
+    VaCacheHeader hdr{};
+    hdr.magic = kVaCacheMagic;
+    hdr.version = kVaCacheVersion;
+    hdr.exec_size = exec_size;
+    compute_exec_hashes(exec_ptr, exec_size, &hdr.head_hash, &hdr.mid_hash, &hdr.tail_hash);
+    hdr.profile = prof;
+    bool ok = fwrite(&hdr, 1, sizeof(hdr), fp) == sizeof(hdr) && fflush(fp) == 0;
+    fclose(fp);
+    if (ok) rename(tmp, dst);
+    else remove(tmp);
+}
+
+void populate_resolved_from_static(const DartProfile &p, ResolvedProfile *out) {
+    out->build_children_va = p.build_children_va;
+    out->indspace_va = p.indspace_va;
+    out->pad_rows_va = p.pad_rows_va;
+    out->phone_cols_va = p.phone_cols_va;
+    out->orient_reflow_va = p.orient_reflow_va;
+    out->snap_va = p.snap_va;
+    out->dock_grid_cfg_va = p.dock_grid_cfg_va;
+    out->toppad_va = p.toppad_va;
+    out->labelsz_h_va = p.labelsz_h_va;
+    out->labelsz_c_va = p.labelsz_c_va;
+    out->check_orient_epilogue_va = p.check_orient_epilogue_va;
+    out->on_mode_change_va = p.on_mode_change_va;
+    out->static_model_mgr_off = p.static_model_mgr_off;
+    out->static_state_mgr_off = p.static_state_mgr_off;
+    out->static_grid_ctrl_off = p.static_grid_ctrl_off;
+    out->static_ws_ctrl_off = p.static_ws_ctrl_off;
+    out->static_model_proc_off = p.static_model_proc_off;
+    out->ws_gen_empty_screen_va = p.ws_gen_empty_screen_va;
+    out->ws_add_screen_va = p.ws_add_screen_va;
+    out->ws_reorder_screens_va = p.ws_reorder_screens_va;
+    out->ws_bind_screen_removed_va = p.ws_bind_screen_removed_va;
+    out->rxlist_add_va = p.rxlist_add_va;
+    out->rx_refresh_va = p.rx_refresh_va;
+    out->cell_update_occupied_va = p.cell_update_occupied_va;
+    out->proc_rebuild_region_va = p.proc_rebuild_region_va;
+    out->dock_iconh_va = p.dock_iconh_va;
+    out->calc_hmargin_va = p.calc_hmargin_va;
+    out->calc_minh_va = p.calc_minh_va;
+    out->launcher_check_db_orient_va = p.launcher_check_db_orient_va;
+    out->launcher_check_db_orient_call_va = p.launcher_check_db_orient_call_va;
+}
+
+void encode_pp_load(uint8_t reg, uint32_t byte_off, uint32_t out_words[2]) {
+    const uint32_t hi = (byte_off >> 12) & 0xFFFu;
+    const uint32_t lo = (byte_off & 0xFFFu) >> 3;
+    const uint32_t r = static_cast<uint32_t>(reg) & 31u;
+    out_words[0] = 0x91400360u | (hi << 10) | r;              // add xR, x27, #hi, lsl #12
+    out_words[1] = 0xF9400000u | (lo << 10) | (r << 5) | r;   // ldr xR, [xR, #lo*8]
 }
 
 const DartProfile *match_dart_profile(uintptr_t base, size_t max_exec_va) {
@@ -1248,9 +1849,9 @@ const DartProfile *match_dart_profile(uintptr_t base, size_t max_exec_va) {
 }
 
 bool install_toppad_splice(uintptr_t base) {
-    if (!g_active_profile) return false;
+    if (!g_resolved.toppad_va) return false;
     if (g_toppad_resume) return true;
-    uint32_t *site = reinterpret_cast<uint32_t *>(base + g_active_profile->toppad_va);
+    uint32_t *site = reinterpret_cast<uint32_t *>(base + g_resolved.toppad_va);
     if (!match_words(site, kToppadWords, 4)) {
         logf("toppad: image mismatch at %p", site);
         return false;
@@ -1274,9 +1875,9 @@ bool install_toppad_splice(uintptr_t base) {
 // Optional splice: a launcher build whose initConfig differs here keeps the
 // stock icon size and the module stays otherwise fully functional.
 bool install_snap_splice(uintptr_t base) {
-    if (!g_active_profile) return false;
+    if (!g_resolved.snap_va) return false;
     if (g_snap_resume) return true;
-    const uint32_t va = g_active_profile->snap_va;
+    const uint32_t va = g_resolved.snap_va;
     if (va + sizeof(kSnapWords) > g_max_exec_va) {
         logf("snap: site %#x outside executable segment", va);
         return false;
@@ -1323,16 +1924,49 @@ bool patch_return_splice(uintptr_t base, uint32_t va, const uint32_t words[4],
 }
 
 bool install_labelsz_splices(uintptr_t base) {
-    if (!g_active_profile) return false;
-    return patch_return_splice(base, g_active_profile->labelsz_h_va, kLabelszHWords,
+    if (!g_resolved.labelsz_h_va || !g_resolved.labelsz_c_va) return false;
+    return patch_return_splice(base, g_resolved.labelsz_h_va, kLabelszHWords,
                                reinterpret_cast<void *>(hc_labelsz_h_entry), "labelsz_h") &&
-           patch_return_splice(base, g_active_profile->labelsz_c_va, kLabelszCWords,
+           patch_return_splice(base, g_resolved.labelsz_c_va, kLabelszCWords,
                                reinterpret_cast<void *>(hc_labelsz_c_entry), "labelsz_c");
 }
 
 bool install_labelwt_patches(uintptr_t base) {
-    if (!g_active_profile || g_labelwt_weight <= 0) return false;
+    if (g_labelwt_weight <= 0) return false;
     const bool use_w500 = (g_labelwt_weight == 500);
+    const uint32_t want_wt_off = use_w500 ? g_resolved.w500_pool_off : g_resolved.w600_pool_off;
+    if (g_resolved.label_site_count > 0 && want_wt_off) {
+        int ok_wt = 0;
+        int ok_ff = 0;
+        for (int32_t i = 0; i < g_resolved.label_site_count; ++i) {
+            const LabelSite &s = g_resolved.label_sites[i];
+            if (s.wt_va && s.wt_va + 8 <= g_max_exec_va) {
+                uint32_t insns[2];
+                encode_pp_load(s.wt_reg, want_wt_off, insns);
+                uint32_t *site = reinterpret_cast<uint32_t *>(base + s.wt_va);
+                if (match_words(site, insns, 2)) {
+                    ++ok_wt;
+                } else if (clone_page_write(reinterpret_cast<uintptr_t>(site), insns, sizeof(insns))) {
+                    ++ok_wt;
+                    ++g_labelwt_patches;
+                }
+            }
+            if (!use_w500 && g_resolved.misans_pool_off && s.ff_va && s.ff_va + 8 <= g_max_exec_va) {
+                uint32_t insns[2];
+                encode_pp_load(s.ff_reg, g_resolved.misans_pool_off, insns);
+                uint32_t *ff_site = reinterpret_cast<uint32_t *>(base + s.ff_va);
+                if (match_words(ff_site, insns, 2)) {
+                    ++ok_ff;
+                } else if (clone_page_write(reinterpret_cast<uintptr_t>(ff_site), insns, sizeof(insns))) {
+                    ++ok_ff;
+                    ++g_labelff_patches;
+                }
+            }
+        }
+        return ok_wt == g_resolved.label_site_count &&
+               (use_w500 || !g_resolved.misans_pool_off || ok_ff == g_resolved.label_site_count);
+    }
+    if (!g_active_profile) return false;
     int ok_wt = 0;
     int ok_ff = 0;
     for (int i = 0; i < 3; ++i) {
@@ -1367,8 +2001,8 @@ bool install_labelwt_patches(uintptr_t base) {
 }
 
 bool install_orient_noreflow_patch(uintptr_t base) {
-    if (!g_active_profile) return false;
-    uint32_t *p = reinterpret_cast<uint32_t *>(base + g_active_profile->orient_reflow_va);
+    if (!g_resolved.orient_reflow_va) return false;
+    uint32_t *p = reinterpret_cast<uint32_t *>(base + g_resolved.orient_reflow_va);
     if (*p == kOrientReflowSkipBranch) return true;
     if (!match_words(p, kOrientReflowWords, 5)) {
         logf("orient_noreflow: unexpected at %p", p);
@@ -1380,13 +2014,13 @@ bool install_orient_noreflow_patch(uintptr_t base) {
         return false;
     }
     ++g_orient_noreflow_patches;
-    logf("orient_noreflow: patched %#x (%#x -> %#x)", g_active_profile->orient_reflow_va,
+    logf("orient_noreflow: patched %#x (%#x -> %#x)", g_resolved.orient_reflow_va,
          kOrientReflowWords[0], want);
     return true;
 }
 
 void install_rowcol_patches(uintptr_t base) {
-    if (!g_rows_en || !g_active_profile) return;
+    if (!g_rows_en || !g_resolved.pad_rows_va || !g_resolved.phone_cols_va) return;
     const bool want_five = g_rows_val >= 5;
     struct Site {
         uint32_t va;
@@ -1395,8 +2029,8 @@ void install_rowcol_patches(uintptr_t base) {
         const char *name;
     };
     const Site sites[] = {
-        {g_active_profile->pad_rows_va, 0xd2800082u, 0xd28000a2u, "pad rows 4->5"},
-        {g_active_profile->phone_cols_va, 0xd2800082u, 0xd28000c2u, "phone cols 4->6"},
+        {g_resolved.pad_rows_va, 0xd2800082u, 0xd28000a2u, "pad rows 4->5"},
+        {g_resolved.phone_cols_va, 0xd2800082u, 0xd28000c2u, "phone cols 4->6"},
     };
     for (const Site &s : sites) {
         uint32_t *p = reinterpret_cast<uint32_t *>(base + s.va);
@@ -1414,8 +2048,8 @@ void install_rowcol_patches(uintptr_t base) {
 }
 
 void install_dockicon_patches(uintptr_t base, size_t min_exec_va, size_t max_exec_va) {
-    if (!g_active_profile || (!g_dockicon_en && !g_p_dockicon_en)) return;
-    const uint32_t dgc_va = g_active_profile->dock_grid_cfg_va;
+    if (!g_resolved.dock_grid_cfg_va || (!g_dockicon_en && !g_p_dockicon_en)) return;
+    const uint32_t dgc_va = g_resolved.dock_grid_cfg_va;
     if (dgc_va + 0x70 > max_exec_va) {
         logf("dockicon: dgc_va %#x outside executable segment", dgc_va);
         return;
@@ -1473,8 +2107,52 @@ void install_dockicon_patches(uintptr_t base, size_t min_exec_va, size_t max_exe
     logf("dockicon: patched %zu sites via tramp %#zx", patched, tramp_va);
 }
 
+bool install_one_pdock(uintptr_t base, uint32_t va, const uint32_t words[4], void *entry,
+                       uintptr_t *resume, const char *tag) {
+    if (!va) return false;
+    if (*resume) return true;
+    if (va + 16 > g_max_exec_va) {
+        logf("%s: site %#x outside executable segment", tag, va);
+        return false;
+    }
+    uint32_t *site = reinterpret_cast<uint32_t *>(base + va);
+    if (!match_words(site, words, 4)) {
+        logf("%s: image mismatch at %p", tag, site);
+        return false;
+    }
+    *resume = reinterpret_cast<uintptr_t>(site) + 16;
+    uint8_t patch[16] = {};
+    uint32_t *pw = reinterpret_cast<uint32_t *>(patch);
+    pw[0] = 0x58000050u;
+    pw[1] = 0xD61F0200u;
+    *reinterpret_cast<uint64_t *>(patch + 8) = reinterpret_cast<uint64_t>(entry);
+    if (!clone_page_write(reinterpret_cast<uintptr_t>(site), patch, sizeof(patch))) {
+        *resume = 0;
+        logf("%s: write failed at %p", tag, site);
+        return false;
+    }
+    logf("%s: splice installed site=%p", tag, site);
+    return true;
+}
+
+void install_pdock_splices(uintptr_t base) {
+    if (g_p_dockh_splice_en) {
+        install_one_pdock(base, g_resolved.dock_iconh_va, kDockIconHWords,
+                          reinterpret_cast<void *>(hc_p_dockh_entry), &g_p_dockh_resume,
+                          "pdock_iconh");
+    }
+    if (g_p_dock_hmargin_en || g_p_dock_minh_en) {
+        install_one_pdock(base, g_resolved.calc_hmargin_va, kCalcHMarginWords,
+                          reinterpret_cast<void *>(hc_calc_hmargin_entry),
+                          &g_calc_hmargin_resume, "pdock_hmargin");
+        install_one_pdock(base, g_resolved.calc_minh_va, kCalcMinHWords,
+                          reinterpret_cast<void *>(hc_calc_minh_entry), &g_calc_minh_resume,
+                          "pdock_minh");
+    }
+}
+
 void install_indspace_patch(uintptr_t base) {
-    if (!g_indspace_en || !g_active_profile) return;
+    if (!g_indspace_en || !g_resolved.indspace_va) return;
     static const struct {
         double dp;
         uint32_t word;
@@ -1494,7 +2172,7 @@ void install_indspace_patch(uintptr_t base) {
             chosen = o.word;
         }
     }
-    uint32_t *p = reinterpret_cast<uint32_t *>(base + g_active_profile->indspace_va);
+    uint32_t *p = reinterpret_cast<uint32_t *>(base + g_resolved.indspace_va);
     if (*p == chosen) return;
     if (*p != 0xfc47f000u) {
         logf("indspace: unexpected %#x at %p", *p, p);
@@ -1625,17 +2303,17 @@ void init_config_from_props() {
     }
 
     // Portrait 4x6 geometry aligned to iPad mini 7.
-    double pw = read_prop_double("debug.kpad.pcellw", 123.3);
+    double pw = read_prop_double("debug.kpad.pcellw", 138.0);
     if (pw > 0) {
         memcpy(&g_p_cellw_bits, &pw, sizeof(pw));
         g_p_cellw_en = 1;
     }
-    double ph = read_prop_double("debug.kpad.pcellh", 129.5);
+    double ph = read_prop_double("debug.kpad.pcellh", 134.0);
     if (ph > 0) {
         memcpy(&g_p_cellh_bits, &ph, sizeof(ph));
         g_p_cellh_en = 1;
     }
-    double pi = read_prop_double("debug.kpad.piconsize", 56.0);
+    double pi = read_prop_double("debug.kpad.piconsize", 59.5);
     if (pi > 0) {
         memcpy(&g_p_icon_bits, &pi, sizeof(pi));
         g_p_icon_en = 1;
@@ -1645,29 +2323,51 @@ void init_config_from_props() {
         memcpy(&g_p_icontop_bits, &pit, sizeof(pit));
         g_p_icontop_en = 1;
     }
-    double plp = read_prop_double("debug.kpad.pcellpad", 81.07);
+    double plp = read_prop_double("debug.kpad.pcellpad", 51.67);
     if (plp > 0) {
         memcpy(&g_p_pad_bits, &plp, sizeof(plp));
         g_p_pad_en = 1;
     }
-    double ptp = read_prop_double("debug.kpad.ptoppad", 76.5);
+    double ptp = read_prop_double("debug.kpad.ptoppad", 60.0);
     if (ptp > 0) {
         memcpy(&g_p_toppad_bits, &ptp, sizeof(ptp));
         g_p_toppad_en = 1;
     }
-    double pdi = read_prop_double("debug.kpad.pdockicon", 56.0);
+    double pdi = read_prop_double("debug.kpad.pdockicon", 58.0);
     if (pdi < 0) {
         g_p_dockicon_en = 0;
     } else {
-        if (pdi == 0) pdi = 56.0;
+        if (pdi == 0) pdi = 58.0;
         memcpy(&g_p_dockicon_bits, &pdi, sizeof(pdi));
         g_p_dockicon_en = 1;
     }
     double pdh = (g_p_dockicon_en ? pdi : pi) * 1.35;
+    double pdhv = read_prop_double("debug.kpad.pdockh", 86.0);
+    if (pdhv >= 0) {
+        if (pdhv == 0) pdhv = pdh;
+        pdh = pdhv;
+        g_p_dockh_splice_en = 1;
+    }
     if (g_p_dockicon_en || g_p_icon_en) {
         memcpy(&g_p_dockh_bits, &pdh, sizeof(pdh));
         g_p_dockh_en = 1;
     }
+    double pindh = read_prop_double("debug.kpad.pindh", 44.0);
+    if (pindh > 0) {
+        memcpy(&g_p_indh_bits, &pindh, sizeof(pindh));
+        g_p_indh_en = 1;
+    }
+    double phm = read_prop_double("debug.kpad.pdockhmargin", 41.0);
+    if (phm >= 0) {
+        memcpy(&g_p_dock_hmargin_bits, &phm, sizeof(phm));
+        g_p_dock_hmargin_en = 1;
+    }
+    double pmh = read_prop_double("debug.kpad.pdockminh", 58.0);
+    if (pmh > 0) {
+        memcpy(&g_p_dock_minh_bits, &pmh, sizeof(pmh));
+        g_p_dock_minh_en = 1;
+    }
+    logf("dart portrait extra: pindh=%.2f dockh=%.2f hmargin=%.2f minh=%.2f", pindh, pdh, phm, pmh);
     logf("dart portrait: cellw=%.2f cellh=%.2f icon=%.2f icontop=%.2f leftpad=%.2f toppad=%.2f pdock=%.2f(h=%.2f)",
          pw, ph, pi, pit, plp, ptp, pdi, pdh);
 
@@ -1698,6 +2398,163 @@ void init_config_from_props() {
         else g_labelwt_weight = 600;
     }
     logf("label: size=%.2f weight=%d", lsz, g_labelwt_weight);
+
+    g_split_en = 1;
+    char spl[PROP_VALUE_MAX] = {};
+    if (__system_property_get("debug.kpad.splitlayout", spl) > 0 && spl[0] == '0') {
+        g_split_en = 0;
+        logf("split: splitlayout disabled by debug.kpad.splitlayout=0");
+    }
+    g_rotswap_en = 1;
+    char rsw[PROP_VALUE_MAX] = {};
+    if (__system_property_get("debug.kpad.rotswap", rsw) > 0 && rsw[0] == '0') {
+        g_rotswap_en = 0;
+        logf("split: synchronous hotswap disabled by debug.kpad.rotswap=0");
+    }
+    char spr[PROP_VALUE_MAX] = {};
+    if (__system_property_get("debug.kpad.splitreset", spr) > 0 && spr[0] == '1') {
+        kpad_split_set_reset(true);
+        logf("split: sidecar reset requested by debug.kpad.splitreset=1");
+    }
+}
+
+bool install_launcher_db_orient_patch() {
+    ImageBaseCtx lctx{};
+    dl_iterate_phdr(find_libapp_launcher_cb, &lctx);
+    if (lctx.count == 0) {
+        logf("db_noreflow: libapp_launcher.so not loaded");
+        return false;
+    }
+    uint32_t fn_va = g_resolved.launcher_check_db_orient_va;
+    uint32_t call_va = g_resolved.launcher_check_db_orient_call_va;
+    if (!fn_va || !call_va) {
+        const uintptr_t lbase = lctx.bases[0];
+        const size_t min_va = lctx.min_exec_va[0];
+        const size_t max_va = lctx.max_exec_va[0];
+        if (max_va > min_va + 0x1000 &&
+            scan_libapp_launcher_orient(reinterpret_cast<const uint8_t *>(lbase + min_va),
+                                        max_va - min_va, static_cast<uint32_t>(min_va),
+                                        &fn_va, &call_va)) {
+            g_resolved.launcher_check_db_orient_va = fn_va;
+            g_resolved.launcher_check_db_orient_call_va = call_va;
+            logf("db_noreflow: auto-scanned launcher fn=%#x call=%#x", fn_va, call_va);
+        }
+    }
+    if (!fn_va) return false;
+    bool any_ok = false;
+    for (int i = 0; i < lctx.count; ++i) {
+        const uintptr_t base = lctx.bases[i];
+        const size_t max_va = lctx.max_exec_va[i];
+        if (max_va < fn_va + 16 || max_va < call_va + 4) continue;
+        const uint32_t cw = *reinterpret_cast<const uint32_t *>(base + call_va);
+        if ((cw & 0xFC000000u) != 0x94000000u) {
+            logf("db_noreflow: callsite mismatch at %#x", call_va);
+            continue;
+        }
+        uint32_t *site = reinterpret_cast<uint32_t *>(base + fn_va);
+        if (*site == kRetInsn) {
+            any_ok = true;
+            continue;
+        }
+        if (!match_words(site, kLauncherCheckDbOrientWords, 4)) {
+            logf("db_noreflow: prologue mismatch at %p", site);
+            continue;
+        }
+        if (clone_page_write(reinterpret_cast<uintptr_t>(site), &kRetInsn, sizeof(kRetInsn))) {
+            ++g_db_noreflow_patches;
+            any_ok = true;
+            logf("db_noreflow: patched libapp_launcher check_db_orient at %p", site);
+        } else {
+            logf("db_noreflow: write failed at %p", site);
+        }
+    }
+    return any_ok;
+}
+
+bool install_orient_reload_splice(uintptr_t base) {
+    if (!g_split_en || !g_resolved.check_orient_epilogue_va || !g_resolved.on_mode_change_va) {
+        return false;
+    }
+    uint32_t *site = reinterpret_cast<uint32_t *>(base + g_resolved.check_orient_epilogue_va);
+    if (site[0] == 0x58000050u && site[1] == 0xD61F0200u) return true;
+    if (!match_words(site, kCheckOrientEpilogueWords, 4)) {
+        logf("split: epilogue mismatch at %p", site);
+        return false;
+    }
+    const uint32_t *omc = reinterpret_cast<const uint32_t *>(base + g_resolved.on_mode_change_va);
+    if (*omc != kDartPrologueWord) {
+        logf("split: onLauncherModeChange prologue mismatch at %p", omc);
+        return false;
+    }
+    g_static_model_mgr_off = g_resolved.static_model_mgr_off;
+    g_static_state_mgr_off = g_resolved.static_state_mgr_off;
+    g_static_grid_ctrl_off = g_resolved.static_grid_ctrl_off;
+    g_static_ws_ctrl_off = g_resolved.static_ws_ctrl_off;
+    g_static_model_proc_off = g_resolved.static_model_proc_off;
+    g_on_mode_change_addr = base + g_resolved.on_mode_change_va;
+    g_check_orient_ret_pc = base + g_resolved.check_orient_epilogue_va;
+
+    if (g_resolved.get_db_orient_key_va && g_resolved.save_db_orient_va) {
+        const uint32_t *gk = reinterpret_cast<const uint32_t *>(base + g_resolved.get_db_orient_key_va);
+        const uint32_t *sv = reinterpret_cast<const uint32_t *>(base + g_resolved.save_db_orient_va);
+        if (*gk == kDartPrologueWord && *sv == kDartPrologueWord) {
+            g_get_db_orient_key_addr = base + g_resolved.get_db_orient_key_va;
+            g_save_db_orient_addr = base + g_resolved.save_db_orient_va;
+        }
+    }
+
+    g_hotswap_ready = 0;
+    if (g_rotswap_en && g_static_ws_ctrl_off && g_static_model_proc_off &&
+        g_resolved.ws_gen_empty_screen_va && g_resolved.ws_add_screen_va &&
+        g_resolved.ws_reorder_screens_va && g_resolved.ws_bind_screen_removed_va &&
+        g_resolved.rxlist_add_va && g_resolved.rx_refresh_va &&
+        g_resolved.cell_update_occupied_va && g_resolved.proc_rebuild_region_va) {
+        const struct {
+            const char *name;
+            uint32_t va;
+            uintptr_t *out;
+        } kFns[] = {
+            {"ws_gen_empty_screen", g_resolved.ws_gen_empty_screen_va, &g_ws_gen_empty_screen_addr},
+            {"ws_add_screen", g_resolved.ws_add_screen_va, &g_ws_add_screen_addr},
+            {"ws_reorder_screens", g_resolved.ws_reorder_screens_va, &g_ws_reorder_screens_addr},
+            {"ws_bind_screen_removed", g_resolved.ws_bind_screen_removed_va,
+             &g_ws_bind_screen_removed_addr},
+            {"rxlist_add", g_resolved.rxlist_add_va, &g_rxlist_add_addr},
+            {"rx_refresh", g_resolved.rx_refresh_va, &g_rx_refresh_addr},
+            {"cell_update_occupied", g_resolved.cell_update_occupied_va,
+             &g_cell_update_occupied_addr},
+            {"proc_rebuild_region", g_resolved.proc_rebuild_region_va, &g_proc_rebuild_region_addr},
+        };
+        bool all_ok = true;
+        for (const auto &f : kFns) {
+            const uint32_t *fn = reinterpret_cast<const uint32_t *>(base + f.va);
+            if (*fn != kDartPrologueWord) {
+                logf("split: hotswap prologue mismatch %s at %#x (%#x)", f.name, f.va, *fn);
+                all_ok = false;
+                break;
+            }
+            *f.out = base + f.va;
+        }
+        if (all_ok) {
+            g_hotswap_ready = 1;
+            logf("split: hotswap ready (ret_pc=%p)",
+                 reinterpret_cast<void *>(g_check_orient_ret_pc));
+        }
+    }
+
+    uint8_t patch[16] = {};
+    uint32_t *pw = reinterpret_cast<uint32_t *>(patch);
+    pw[0] = 0x58000050u;
+    pw[1] = 0xD61F0200u;
+    *reinterpret_cast<uint64_t *>(patch + 8) = reinterpret_cast<uint64_t>(hc_orient_reload_entry);
+    if (!clone_page_write(reinterpret_cast<uintptr_t>(site), patch, sizeof(patch))) {
+        g_on_mode_change_addr = 0;
+        logf("split: write failed at %p", site);
+        return false;
+    }
+    logf("split: orient reload splice installed site=%p target=%p", site,
+         reinterpret_cast<void *>(g_on_mode_change_addr));
+    return true;
 }
 
 struct CensusGuard {
@@ -1739,14 +2596,79 @@ void install_dart_census() {
             }
         }
     }
-    if (base_count == 0 || !matched) {
-        logf("dart census: no image matched known profile");
-        return;
+
+    if (matched) {
+        g_active_profile = matched;
+        snprintf(g_profile_name, sizeof(g_profile_name), "%s", matched->name);
+        populate_resolved_from_static(*matched, &g_resolved);
+        const uint8_t *exec_ptr = reinterpret_cast<const uint8_t *>(bases[0] + min_vas[0]);
+        const size_t exec_sz = max_vas[0] > min_vas[0] ? (max_vas[0] - min_vas[0]) : 0;
+        ResolvedProfile scanned{};
+        bool has_scan = load_va_cache(exec_ptr, exec_sz, &scanned);
+        if (!has_scan) {
+            has_scan = scan_libapp_profile(exec_ptr, exec_sz, static_cast<uint32_t>(min_vas[0]),
+                                           &scanned);
+            if (has_scan) save_va_cache(exec_ptr, exec_sz, scanned);
+        }
+        if (has_scan) {
+            if (!g_resolved.calc_hmargin_va) g_resolved.calc_hmargin_va = scanned.calc_hmargin_va;
+            if (!g_resolved.static_model_mgr_off)
+                g_resolved.static_model_mgr_off = scanned.static_model_mgr_off;
+            if (!g_resolved.static_state_mgr_off)
+                g_resolved.static_state_mgr_off = scanned.static_state_mgr_off;
+            if (!g_resolved.static_grid_ctrl_off)
+                g_resolved.static_grid_ctrl_off = scanned.static_grid_ctrl_off;
+            if (!g_resolved.static_ws_ctrl_off)
+                g_resolved.static_ws_ctrl_off = scanned.static_ws_ctrl_off;
+            if (!g_resolved.static_model_proc_off)
+                g_resolved.static_model_proc_off = scanned.static_model_proc_off;
+            if (!g_resolved.get_db_orient_key_va)
+                g_resolved.get_db_orient_key_va = scanned.get_db_orient_key_va;
+            if (!g_resolved.save_db_orient_va)
+                g_resolved.save_db_orient_va = scanned.save_db_orient_va;
+            g_resolved.w500_pool_off = scanned.w500_pool_off;
+            g_resolved.w600_pool_off = scanned.w600_pool_off;
+            g_resolved.w700_pool_off = scanned.w700_pool_off;
+            g_resolved.misans_pool_off = scanned.misans_pool_off;
+            g_resolved.stock_wt_pool_off = scanned.stock_wt_pool_off;
+            g_resolved.stock_ff_pool_off = scanned.stock_ff_pool_off;
+            g_resolved.label_site_count = scanned.label_site_count;
+            memcpy(g_resolved.label_sites, scanned.label_sites, sizeof(g_resolved.label_sites));
+        }
+    } else {
+        // Zero-maintenance fallback: auto-scan unknown libapp.so (with on-disk cache)
+        const uint8_t *exec_ptr =
+            reinterpret_cast<const uint8_t *>(ctx.bases[0] + ctx.min_exec_va[0]);
+        const size_t exec_sz =
+            ctx.max_exec_va[0] > ctx.min_exec_va[0] ? (ctx.max_exec_va[0] - ctx.min_exec_va[0]) : 0;
+        bool ok = load_va_cache(exec_ptr, exec_sz, &g_resolved);
+        const char *how = "cache";
+        if (!ok) {
+            ok = scan_libapp_profile(exec_ptr, exec_sz, static_cast<uint32_t>(ctx.min_exec_va[0]),
+                                     &g_resolved);
+            if (ok) {
+                save_va_cache(exec_ptr, exec_sz, g_resolved);
+                how = "auto-scan";
+            }
+        }
+        if (!ok) {
+            logf("dart census: auto-scan failed on unknown libapp.so");
+            return;
+        }
+        bases[0] = ctx.bases[0];
+        min_vas[0] = ctx.min_exec_va[0];
+        max_vas[0] = ctx.max_exec_va[0];
+        base_count = 1;
+        g_max_exec_va = ctx.max_exec_va[0];
+        snprintf(g_profile_name, sizeof(g_profile_name), "auto(%s)", how);
     }
 
-    g_active_profile = matched;
-    logf("dart census: matched profile %s base=%p", g_active_profile->name,
-         reinterpret_cast<void *>(bases[0]));
+    logf("dart census: matched profile %s base=%p labels=%d getkey=%#x savedb=%#x",
+         g_profile_name, reinterpret_cast<void *>(bases[0]), g_resolved.label_site_count,
+         g_resolved.get_db_orient_key_va, g_resolved.save_db_orient_va);
+    flog("dart census: matched profile %s base=%p labels=%d getkey=%#x savedb=%#x\n",
+         g_profile_name, reinterpret_cast<void *>(bases[0]), g_resolved.label_site_count,
+         g_resolved.get_db_orient_key_va, g_resolved.save_db_orient_va);
     init_config_from_props();
 
     if (!g_dart_island_next) {
@@ -1769,9 +2691,11 @@ void install_dart_census() {
         install_indspace_patch(bases[b]);
         install_rowcol_patches(bases[b]);
         install_dockicon_patches(bases[b], min_vas[b], max_vas[b]);
+        install_pdock_splices(bases[b]);
+        if (g_split_en) install_orient_reload_splice(bases[b]);
 
-        if (g_cfg_en) {
-            void *target = reinterpret_cast<void *>(bases[b] + g_active_profile->build_children_va);
+        if (g_cfg_en && g_resolved.build_children_va) {
+            void *target = reinterpret_cast<void *>(bases[b] + g_resolved.build_children_va);
             const uint32_t word = *reinterpret_cast<const uint32_t *>(target);
             if (word == kDartPrologueWord) {
                 void *original = nullptr;
@@ -1783,6 +2707,8 @@ void install_dart_census() {
             }
         }
     }
+
+    if (g_split_en || g_orient_noreflow_en) install_launcher_db_orient_patch();
 
     __atomic_store_n(&g_hooks_base, bases[0], __ATOMIC_RELEASE);
 }
@@ -1799,15 +2725,30 @@ void startup_worker() {
     usleep(2000000);
     logf("ready profile=%s land=%llu top=%.2f(%llu/%llu) port=%llu ptop=%.2f(%llu) "
          "labelsz=%.2f(%llu/%llu) labelwt=%llu/%llu ind=%llu rowcol=%llu orient=%llu "
-         "snap=%llu/%llu(%.2f) dock=%llu/%llu",
-         g_active_profile ? g_active_profile->name : "none",
+         "db_noreflow=%llu snap=%llu/%llu(%.2f) dock=%llu/%llu pdock=%llu/%llu/%llu",
+         g_profile_name,
          g_cfg_patches, g_toppad_last, g_toppad_hits, g_toppad_applied,
          g_p_patches, g_p_toppad_last, g_p_toppad_applied,
          g_labelsz_last, g_labelsz_hits, g_labelsz_applied,
          g_labelwt_patches, g_labelff_patches,
          g_indspace_patches, g_rowcol_patches, g_orient_noreflow_patches,
+         g_db_noreflow_patches,
          g_snap_applied, g_snap_hits, g_snap_last,
-         g_dockicon_sites, g_dockicon_hits);
+         g_dockicon_sites, g_dockicon_hits,
+         g_p_dockh_hits, g_p_dock_hmargin_hits, g_p_dock_minh_hits);
+    flog("ready profile=%s land=%llu top=%.2f(%llu/%llu) port=%llu ptop=%.2f(%llu) "
+         "labelsz=%.2f(%llu/%llu) labelwt=%llu/%llu ind=%llu rowcol=%llu orient=%llu "
+         "db_noreflow=%llu snap=%llu/%llu(%.2f) dock=%llu/%llu pdock=%llu/%llu/%llu\n",
+         g_profile_name,
+         g_cfg_patches, g_toppad_last, g_toppad_hits, g_toppad_applied,
+         g_p_patches, g_p_toppad_last, g_p_toppad_applied,
+         g_labelsz_last, g_labelsz_hits, g_labelsz_applied,
+         g_labelwt_patches, g_labelff_patches,
+         g_indspace_patches, g_rowcol_patches, g_orient_noreflow_patches,
+         g_db_noreflow_patches,
+         g_snap_applied, g_snap_hits, g_snap_last,
+         g_dockicon_sites, g_dockicon_hits,
+         g_p_dockh_hits, g_p_dock_hmargin_hits, g_p_dock_minh_hits);
 }
 
 void on_app_specialized(const ZnHyosAppSpecializeArgs *args) {
@@ -1853,7 +2794,589 @@ void on_module_loaded(void *, const ZygiskNextAPI *api) {
     runtime->registerModule(&kHyosModule);
 }
 
+enum HotSwapPhase {
+    kPhaseIdle = 0,
+    kPhaseAddScreens,
+    kPhaseAddScreenCommit,
+    kPhaseReorderAfterAdd,
+    kPhaseMutateAndQueueMoves,
+    kPhaseCopyMoves,
+    kPhaseRefreshRx,
+    kPhaseUpdateOccupied,
+    kPhaseRebuildRegion1,
+    kPhaseRemoveScreens,
+    kPhaseFinalRebuildRegion,
+    kPhaseGetOrientKey,
+    kPhaseSaveOrientPref,
+    kPhaseDone,
+    kPhaseColdSyncKey,
+    kPhaseColdSyncSave,
+};
+
+struct MoveTask {
+    int64_t item_id;
+    int64_t dst_screen_id;
+};
+
+struct HotSwapState {
+    HotSwapPhase phase = kPhaseIdle;
+    struct timespec t0{};
+    std::vector<KpadSwapScreen> missing_screens;
+    size_t add_idx = 0;
+    bool added_any = false;
+    std::vector<MoveTask> move_queue;
+    size_t move_idx = 0;
+    std::vector<int64_t> refresh_screen_ids;
+    size_t refresh_idx = 0;
+    size_t occupied_idx = 0;
+    std::vector<int64_t> obsolete_screen_ids;
+    size_t remove_idx = 0;
+    int64_t pending_sync_cols = 0;
+    bool cold_pref_synced = false;
+
+    void reset() {
+        phase = kPhaseIdle;
+        missing_screens.clear();
+        add_idx = 0;
+        added_any = false;
+        move_queue.clear();
+        move_idx = 0;
+        refresh_screen_ids.clear();
+        refresh_idx = 0;
+        occupied_idx = 0;
+        obsolete_screen_ids.clear();
+        remove_idx = 0;
+    }
+};
+
+HotSwapState g_hs;
+
 } // namespace
+
+extern "C" void kpad_orient_dispatch(DartRegs *regs, HotSwapCall *out) {
+    memset(out, 0, sizeof(*out));
+    out->action = kHsReturnNormal;
+
+    const uint64_t heap_base = regs->x28 << 32;
+    const uint32_t null_w = static_cast<uint32_t>(regs->x22);
+    const uint32_t sentinel_w =
+        (regs->x27 > 0x10000) ? *reinterpret_cast<const uint32_t *>(regs->x27 + 0x40) : 0;
+
+    auto decompress = [&](uint32_t w) -> uint64_t { return heap_base | static_cast<uint64_t>(w); };
+    auto is_bad = [&](uint64_t p) -> bool {
+        if (p < 0x10000) return true;
+        const uint32_t w = static_cast<uint32_t>(p);
+        return w == null_w || (sentinel_w && w == sentinel_w);
+    };
+    auto r32 = [](uint64_t p, int off) -> uint32_t {
+        return *reinterpret_cast<const uint32_t *>(p + off);
+    };
+    auto r64 = [](uint64_t p, int off) -> int64_t {
+        return *reinterpret_cast<const int64_t *>(p + off);
+    };
+    auto w64 = [](uint64_t p, int off, int64_t v) {
+        *reinterpret_cast<int64_t *>(p + off) = v;
+    };
+    auto rptr = [&](uint64_t p, int off) -> uint64_t { return decompress(r32(p, off)); };
+
+    const uint64_t statics = (regs->x26 > 0x10000)
+                                 ? *reinterpret_cast<const uint64_t *>(regs->x26 + 0x78)
+                                 : 0;
+    if (statics < 0x10000) {
+        g_hs.reset();
+        return;
+    }
+    auto get_static = [&](uint32_t off) -> uint64_t {
+        return off ? *reinterpret_cast<const uint64_t *>(statics + off) : 0;
+    };
+
+    struct ScreenView {
+        uint64_t screen_obj;
+        int64_t screen_id;
+        uint64_t cell_ctrl;
+        uint64_t items_rx;
+        uint64_t items_list;
+        uint64_t items_data;
+        int32_t items_len;
+    };
+
+    auto read_screens = [&](uint64_t ws, std::vector<ScreenView> *sv_out) -> bool {
+        sv_out->clear();
+        if (is_bad(ws)) return false;
+        const uint64_t scr_rx = rptr(ws, 0x37);
+        if (is_bad(scr_rx)) return false;
+        const uint64_t scr_list = rptr(scr_rx, 0x0f);
+        if (is_bad(scr_list)) return false;
+        const int32_t slen = static_cast<int32_t>(r32(scr_list, 0x0b)) >> 1;
+        const uint64_t sdata = rptr(scr_list, 0x0f);
+        if (slen <= 0 || slen > 64 || is_bad(sdata)) return false;
+
+        for (int32_t i = 0; i < slen; ++i) {
+            const uint64_t scr = rptr(sdata, 0x0f + i * 4);
+            if (is_bad(scr)) continue;
+            const int64_t sid = r64(scr, 0x07);
+            const uint64_t cc = rptr(scr, 0x1b);
+            if (is_bad(cc)) return false;
+            const uint64_t irx = rptr(cc, 0x67);
+            if (is_bad(irx)) return false;
+            const uint64_t ilist = rptr(irx, 0x0f);
+            if (is_bad(ilist)) return false;
+            const int32_t ilen = static_cast<int32_t>(r32(ilist, 0x0b)) >> 1;
+            const uint64_t idata = rptr(ilist, 0x0f);
+            if (ilen < 0 || ilen > 1024 || is_bad(idata)) return false;
+            sv_out->push_back({scr, sid, cc, irx, ilist, idata, ilen});
+        }
+        return !sv_out->empty();
+    };
+
+    // Entry point when not already inside a hot-swap coroutine.
+    if (g_hs.phase == kPhaseIdle) {
+        const uint64_t model_mgr = get_static(g_static_model_mgr_off);
+        const uint64_t state_mgr = get_static(g_static_state_mgr_off);
+        const uint64_t grid_ctrl = get_static(g_static_grid_ctrl_off);
+        if (is_bad(model_mgr) || is_bad(state_mgr) || is_bad(grid_ctrl)) return;
+
+        const uint64_t mode_rx = rptr(state_mgr, 0x6f);
+        if (is_bad(mode_rx)) return;
+        const uint64_t mode_obj = rptr(mode_rx, 0x13);
+        if (is_bad(mode_obj)) return;
+        const int64_t mode_idx = r64(mode_obj, 0x07);
+        const uint64_t mode_str = rptr(mode_obj, 0x0f);
+        if (is_bad(mode_str)) return;
+
+        const uint64_t cfg_rx = rptr(grid_ctrl, 0x2f);
+        if (is_bad(cfg_rx)) return;
+        const uint64_t cfg_obj = rptr(cfg_rx, 0x13);
+        if (is_bad(cfg_obj)) return;
+        const int64_t new_cols = r64(cfg_obj, 0x1b);
+
+        const uint64_t ws_pre = get_static(g_static_ws_ctrl_off);
+        KpadLiveSnapshot mem_snap{};
+        bool has_snap = false;
+        std::vector<ScreenView> pre_svs;
+        if (!is_bad(ws_pre) && read_screens(ws_pre, &pre_svs) && pre_svs.size() <= 32) {
+            mem_snap.screen_count = static_cast<int>(pre_svs.size());
+            for (size_t i = 0; i < pre_svs.size(); ++i) {
+                const auto &sv = pre_svs[i];
+                mem_snap.screens[i] = {sv.screen_id, r64(sv.screen_obj, 0x0f),
+                                       r64(sv.cell_ctrl, 0x2f)};
+                for (int32_t j = 0; j < sv.items_len; ++j) {
+                    const uint64_t ci = rptr(sv.items_data, 0x0f + j * 4);
+                    if (is_bad(ci)) continue;
+                    const uint64_t im = rptr(ci, 0x07);
+                    if (is_bad(im)) continue;
+                    if (r64(im, 0x47) == -100 && mem_snap.item_count < 512) {
+                        mem_snap.items[mem_snap.item_count++] = {
+                            r64(im, 0x07), sv.screen_id, r64(im, 0x37),
+                            r64(im, 0x3f), r64(im, 0x1f), r64(im, 0x27)};
+                    }
+                }
+            }
+            has_snap = true;
+        }
+
+        if (kpad_split_on_orient(new_cols, mode_idx, has_snap ? &mem_snap : nullptr) == 0) {
+            if (!g_hs.cold_pref_synced && (new_cols == 4 || new_cols == 6)) {
+                g_hs.cold_pref_synced = true;
+                if (g_get_db_orient_key_addr && g_save_db_orient_addr) {
+                    g_hs.pending_sync_cols = new_cols;
+                    g_hs.phase = kPhaseColdSyncKey;
+                    out->action = kHsCallDart;
+                    out->target = g_get_db_orient_key_addr;
+                    out->x1 = grid_ctrl;
+                } else {
+                    kpad_split_sync_pref_xml(mode_idx, new_cols == 4);
+                }
+            }
+            return;
+        }
+
+        auto fallback = [&](const char *why) {
+            if (why) logf("split: hotswap fallback (%s) -> onLauncherModeChange", why);
+            kpad_split_sync_pref_xml(mode_idx, new_cols == 4);
+            g_hs.reset();
+            out->action = kHsFallbackReload;
+            out->target = g_on_mode_change_addr;
+            out->x1 = model_mgr;
+            out->x2 = mode_str;
+        };
+
+        if (!g_rotswap_en || !g_hotswap_ready) {
+            fallback(!g_rotswap_en ? "disabled" : "not_ready");
+            return;
+        }
+
+    const KpadSwapPlan *plan = kpad_split_get_last_plan();
+        if (!plan) {
+            fallback("no_plan");
+            return;
+        }
+
+        const uint64_t ws = get_static(g_static_ws_ctrl_off);
+        const uint64_t proc = get_static(g_static_model_proc_off);
+        if (is_bad(ws) || is_bad(proc)) {
+            fallback("null_singleton");
+            return;
+        }
+
+        std::vector<ScreenView> svs;
+        if (!read_screens(ws, &svs)) {
+            fallback("read_screens_failed");
+            return;
+        }
+
+        std::unordered_set<int64_t> mem_ids;
+        std::unordered_set<int64_t> mem_screen_ids;
+        for (const auto &sv : svs) {
+            mem_screen_ids.insert(sv.screen_id);
+            for (int32_t j = 0; j < sv.items_len; ++j) {
+                const uint64_t ci = rptr(sv.items_data, 0x0f + j * 4);
+                if (is_bad(ci)) continue;
+                const uint64_t im = rptr(ci, 0x07);
+                if (is_bad(im)) continue;
+                if (r64(im, 0x47) == -100) {
+                    mem_ids.insert(r64(im, 0x07));
+                }
+            }
+        }
+        if (static_cast<int>(mem_ids.size()) != plan->item_count) {
+            logf("split: hotswap fallback (mem=%zu plan=%d) -> onLauncherModeChange",
+                 mem_ids.size(), plan->item_count);
+            fallback(nullptr);
+            return;
+        }
+        for (int i = 0; i < plan->item_count; ++i) {
+            if (mem_ids.find(plan->items[i].id) == mem_ids.end()) {
+                logf("split: hotswap fallback (missing item %lld) -> onLauncherModeChange",
+                     static_cast<long long>(plan->items[i].id));
+                fallback(nullptr);
+                return;
+            }
+        }
+
+        g_hs.reset();
+        clock_gettime(CLOCK_MONOTONIC, &g_hs.t0);
+        std::unordered_set<int64_t> plan_screen_ids;
+        for (int i = 0; i < plan->screen_count; ++i) {
+            plan_screen_ids.insert(plan->screens[i].id);
+            if (mem_screen_ids.find(plan->screens[i].id) == mem_screen_ids.end()) {
+                g_hs.missing_screens.push_back(plan->screens[i]);
+            }
+        }
+        for (const auto &sv : svs) {
+            if (plan_screen_ids.find(sv.screen_id) == plan_screen_ids.end()) {
+                g_hs.obsolete_screen_ids.push_back(sv.screen_id);
+            }
+        }
+        std::reverse(g_hs.obsolete_screen_ids.begin(), g_hs.obsolete_screen_ids.end());
+        g_hs.phase = kPhaseAddScreens;
+    }
+
+    if (g_hs.phase == kPhaseColdSyncKey) {
+        const uint64_t pre_key = regs->x0;
+        const uint64_t grid_ctrl = get_static(g_static_grid_ctrl_off);
+        if (!is_bad(pre_key) && !is_bad(grid_ctrl) && g_save_db_orient_addr) {
+            g_hs.phase = kPhaseColdSyncSave;
+            out->action = kHsCallDart;
+            out->target = g_save_db_orient_addr;
+            out->x1 = grid_ctrl;
+            out->x2 = pre_key;
+            out->x3 = static_cast<uint64_t>(g_hs.pending_sync_cols);
+            return;
+        }
+        g_hs.phase = kPhaseIdle;
+        return;
+    }
+    if (g_hs.phase == kPhaseColdSyncSave) {
+        logf("split: cold-start synced db orient pref (cols=%lld)",
+             static_cast<long long>(g_hs.pending_sync_cols));
+        g_hs.phase = kPhaseIdle;
+        return;
+    }
+
+    const KpadSwapPlan *plan = kpad_split_get_last_plan();
+    const uint64_t ws = get_static(g_static_ws_ctrl_off);
+    const uint64_t proc = get_static(g_static_model_proc_off);
+    if (!plan || is_bad(ws) || is_bad(proc)) {
+        g_hs.reset();
+        return;
+    }
+
+    while (true) {
+        switch (g_hs.phase) {
+        case kPhaseAddScreens: {
+            if (g_hs.add_idx < g_hs.missing_screens.size()) {
+                const auto &scr = g_hs.missing_screens[g_hs.add_idx];
+                out->action = kHsCallDart;
+                out->target = g_ws_gen_empty_screen_addr;
+                out->x1 = ws;
+                out->x2 = static_cast<uint64_t>(scr.id);
+                out->x3 = static_cast<uint64_t>(scr.type);
+                out->x5 = static_cast<uint64_t>(scr.order);
+                out->x6 = regs->x22 + 0x30; // Dart false
+                g_hs.phase = kPhaseAddScreenCommit;
+                return;
+            }
+            g_hs.phase = kPhaseReorderAfterAdd;
+            continue;
+        }
+        case kPhaseAddScreenCommit: {
+            const uint64_t new_scr = regs->x0;
+            g_hs.add_idx++;
+            if (is_bad(new_scr)) {
+                g_hs.phase = kPhaseAddScreens;
+                continue;
+            }
+            g_hs.added_any = true;
+            out->action = kHsCallDart;
+            out->target = g_ws_add_screen_addr;
+            out->x1 = ws;
+            out->x2 = new_scr;
+            g_hs.phase = kPhaseAddScreens;
+            return;
+        }
+        case kPhaseReorderAfterAdd: {
+            g_hs.phase = kPhaseMutateAndQueueMoves;
+            if (g_hs.added_any && g_hs.obsolete_screen_ids.empty()) {
+                out->action = kHsCallDart;
+                out->target = g_ws_reorder_screens_addr;
+                out->x1 = ws;
+                return;
+            }
+            continue;
+        }
+        case kPhaseMutateAndQueueMoves: {
+            std::unordered_map<int64_t, KpadSwapScreen> scr_map;
+            for (int i = 0; i < plan->screen_count; ++i) scr_map[plan->screens[i].id] = plan->screens[i];
+            std::unordered_map<int64_t, KpadSwapItem> item_map;
+            for (int i = 0; i < plan->item_count; ++i) item_map[plan->items[i].id] = plan->items[i];
+
+            std::vector<ScreenView> svs;
+            if (!read_screens(ws, &svs)) {
+                g_hs.reset();
+                return;
+            }
+            for (const auto &sv : svs) {
+                auto sit = scr_map.find(sv.screen_id);
+                if (sit != scr_map.end()) {
+                    w64(sv.screen_obj, 0x0f, sit->second.order);
+                }
+                for (int32_t j = 0; j < sv.items_len; ++j) {
+                    const uint64_t ci = rptr(sv.items_data, 0x0f + j * 4);
+                    if (is_bad(ci)) continue;
+                    const uint64_t im = rptr(ci, 0x07);
+                    if (is_bad(im)) continue;
+                    const int64_t id = r64(im, 0x07);
+                    auto iit = item_map.find(id);
+                    if (iit == item_map.end()) continue;
+                    const auto &t = iit->second;
+                    w64(im, 0x2f, t.screen_id);
+                    w64(im, 0x37, t.cell_x);
+                    w64(im, 0x3f, t.cell_y);
+                    w64(im, 0x1f, t.span_x);
+                    w64(im, 0x27, t.span_y);
+                    if (sv.screen_id != t.screen_id) {
+                        g_hs.move_queue.push_back({id, t.screen_id});
+                    }
+                }
+            }
+            g_hs.phase = kPhaseCopyMoves;
+            continue;
+        }
+        case kPhaseCopyMoves: {
+            std::vector<ScreenView> svs;
+            if (!read_screens(ws, &svs)) {
+                g_hs.reset();
+                return;
+            }
+            if (g_hs.move_idx < g_hs.move_queue.size()) {
+                const auto mv = g_hs.move_queue[g_hs.move_idx++];
+                uint64_t found_ci = 0;
+                uint64_t dst_rx = 0;
+                for (const auto &sv : svs) {
+                    if (sv.screen_id == mv.dst_screen_id) dst_rx = sv.items_rx;
+                    if (!found_ci) {
+                        for (int32_t j = 0; j < sv.items_len; ++j) {
+                            const uint64_t ci = rptr(sv.items_data, 0x0f + j * 4);
+                            if (is_bad(ci)) continue;
+                            const uint64_t im = rptr(ci, 0x07);
+                            if (is_bad(im)) continue;
+                            if (r64(im, 0x07) == mv.item_id) {
+                                found_ci = ci;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (found_ci && dst_rx) {
+                    out->action = kHsCallDart;
+                    out->pop_stack_bytes = 16;
+                    out->target = g_rxlist_add_addr;
+                    out->stack0 = found_ci;
+                    out->stack1 = dst_rx;
+                    return;
+                }
+                continue;
+            }
+
+            // All cross-screen moves copied; now compact every screen's items list in-place
+            // and sort by (cellY, cellX, id), clearing trailing slots to null.
+            for (const auto &sv : svs) {
+                struct KeptCell {
+                    uint32_t ci_w;
+                    int64_t y, x, id;
+                };
+                std::vector<KeptCell> kept;
+                std::unordered_set<int64_t> seen_ids;
+                for (int32_t j = 0; j < sv.items_len; ++j) {
+                    const uint32_t ci_w = r32(sv.items_data, 0x0f + j * 4);
+                    const uint64_t ci = decompress(ci_w);
+                    if (is_bad(ci)) continue;
+                    const uint64_t im = rptr(ci, 0x07);
+                    if (is_bad(im)) continue;
+                    if (r64(im, 0x2f) != sv.screen_id) continue;
+                    const int64_t id = r64(im, 0x07);
+                    if (!seen_ids.insert(id).second) continue;
+                    kept.push_back({ci_w, r64(im, 0x3f), r64(im, 0x37), id});
+                }
+                std::sort(kept.begin(), kept.end(), [](const KeptCell &a, const KeptCell &b) {
+                    if (a.y != b.y) return a.y < b.y;
+                    if (a.x != b.x) return a.x < b.x;
+                    return a.id < b.id;
+                });
+                const int32_t new_len = static_cast<int32_t>(kept.size());
+                for (int32_t j = 0; j < new_len; ++j) {
+                    *reinterpret_cast<uint32_t *>(sv.items_data + 0x0f + j * 4) = kept[j].ci_w;
+                }
+                for (int32_t j = new_len; j < sv.items_len; ++j) {
+                    *reinterpret_cast<uint32_t *>(sv.items_data + 0x0f + j * 4) = null_w;
+                }
+                *reinterpret_cast<uint32_t *>(sv.items_list + 0x0b) =
+                    static_cast<uint32_t>(new_len << 1);
+                g_hs.refresh_screen_ids.push_back(sv.screen_id);
+            }
+            g_hs.phase = kPhaseRefreshRx;
+            continue;
+        }
+        case kPhaseRefreshRx: {
+            if (g_hs.refresh_idx < g_hs.refresh_screen_ids.size()) {
+                const int64_t sid = g_hs.refresh_screen_ids[g_hs.refresh_idx++];
+                std::vector<ScreenView> svs;
+                if (read_screens(ws, &svs)) {
+                    for (const auto &sv : svs) {
+                        if (sv.screen_id == sid) {
+                            out->action = kHsCallDart;
+                            out->target = g_rx_refresh_addr;
+                            out->x1 = sv.items_rx;
+                            return;
+                        }
+                    }
+                }
+                continue;
+            }
+            g_hs.phase = kPhaseUpdateOccupied;
+            continue;
+        }
+        case kPhaseUpdateOccupied: {
+            if (g_hs.occupied_idx < g_hs.refresh_screen_ids.size()) {
+                const int64_t sid = g_hs.refresh_screen_ids[g_hs.occupied_idx++];
+                std::vector<ScreenView> svs;
+                if (read_screens(ws, &svs)) {
+                    for (const auto &sv : svs) {
+                        if (sv.screen_id == sid) {
+                            out->action = kHsCallDart;
+                            out->target = g_cell_update_occupied_addr;
+                            out->x1 = sv.cell_ctrl;
+                            out->x2 = sv.items_list;
+                            out->x4 = *reinterpret_cast<const uint64_t *>(regs->x27 + 0x70);
+                            return;
+                        }
+                    }
+                }
+                continue;
+            }
+            g_hs.phase = kPhaseRebuildRegion1;
+            continue;
+        }
+        case kPhaseRebuildRegion1: {
+            g_hs.phase = kPhaseRemoveScreens;
+            out->action = kHsCallDart;
+            out->target = g_proc_rebuild_region_addr;
+            out->x1 = proc;
+            return;
+        }
+        case kPhaseRemoveScreens: {
+            if (g_hs.remove_idx < g_hs.obsolete_screen_ids.size()) {
+                const int64_t obs_sid = g_hs.obsolete_screen_ids[g_hs.remove_idx++];
+                out->action = kHsCallDart;
+                out->target = g_ws_bind_screen_removed_addr;
+                out->x1 = ws;
+                out->x2 = static_cast<uint64_t>(obs_sid);
+                return;
+            }
+            g_hs.phase = g_hs.obsolete_screen_ids.empty() ? kPhaseGetOrientKey : kPhaseFinalRebuildRegion;
+            continue;
+        }
+        case kPhaseFinalRebuildRegion: {
+            g_hs.phase = kPhaseGetOrientKey;
+            out->action = kHsCallDart;
+            out->target = g_proc_rebuild_region_addr;
+            out->x1 = proc;
+            return;
+        }
+        case kPhaseGetOrientKey: {
+            const uint64_t grid_ctrl = get_static(g_static_grid_ctrl_off);
+            if (g_get_db_orient_key_addr && g_save_db_orient_addr && !is_bad(grid_ctrl)) {
+                g_hs.phase = kPhaseSaveOrientPref;
+                out->action = kHsCallDart;
+                out->target = g_get_db_orient_key_addr;
+                out->x1 = grid_ctrl;
+                return;
+            }
+            g_hs.phase = kPhaseDone;
+            continue;
+        }
+        case kPhaseSaveOrientPref: {
+            const uint64_t pre_key = regs->x0;
+            const uint64_t grid_ctrl = get_static(g_static_grid_ctrl_off);
+            g_hs.phase = kPhaseDone;
+            if (!is_bad(pre_key) && !is_bad(grid_ctrl) && g_save_db_orient_addr) {
+                out->action = kHsCallDart;
+                out->target = g_save_db_orient_addr;
+                out->x1 = grid_ctrl;
+                out->x2 = pre_key;
+                out->x3 = static_cast<uint64_t>(plan->new_cols);
+                logf("split: synced db orient pref (cols=%lld)",
+                     static_cast<long long>(plan->new_cols));
+                return;
+            }
+            const uint64_t state_mgr = get_static(g_static_state_mgr_off);
+            if (!is_bad(state_mgr)) {
+                const uint64_t mode_rx = rptr(state_mgr, 0x6f);
+                const uint64_t mode_obj = is_bad(mode_rx) ? 0 : rptr(mode_rx, 0x13);
+                if (!is_bad(mode_obj)) {
+                    kpad_split_sync_pref_xml(r64(mode_obj, 0x07), plan->new_cols == 4);
+                }
+            }
+            continue;
+        }
+        case kPhaseDone: {
+            struct timespec t1{};
+            clock_gettime(CLOCK_MONOTONIC, &t1);
+            const int64_t total_us =
+                (static_cast<int64_t>(t1.tv_sec) - g_hs.t0.tv_sec) * 1000000LL +
+                (t1.tv_nsec - g_hs.t0.tv_nsec) / 1000LL;
+            kpad_split_mark_hotswap_done(total_us);
+            g_hs.reset();
+            out->action = kHsReturnNormal;
+            return;
+        }
+        default:
+            g_hs.reset();
+            return;
+        }
+    }
+}
 
 __attribute__((visibility("default"), unused)) struct ZygiskNextModule zn_module = {
     ZYGISK_NEXT_API_VERSION,

@@ -724,6 +724,18 @@ stur d0,[x29,#-0x58]                                             ← 第 4 条�
 4. **横屏水平外边距严格居中**：
    - 原 `cellpad=115.0 dp` 时 `2×115 + 6×135 = 1040.0 dp < 1048.54 dp`，导致左 `437 px` / 右 `461 px`（整体偏左 `12 px`）；将 `cellpad` 调整为 `119.27 dp` 后左右外边距严格对称。
 
+### 22. 免维护自动扫描、全量标签字重解析与旋转状态根治（v1.4.0，2026-12-05）
+
+1. **ARM64 自动扫描器与 VA 缓存（`src/dart_scanner.cpp`）**：
+   - 使用固定长度 ARM64 指令窗口与调用点特征在内存中自动扫描 `libapp.so` 与 `libapp_launcher.so`，并通过 `test_scanner_arm64` 验证在 `8.01.02.8604`、`8.01.03.308`、`8.01.03.311` 三个版本上全部命中。
+   - 扫描结果按 `build_id` 缓存至 `kpad_va_cache.bin`，桌面热重启或常规重启直接秒级命中缓存，仅在桌面升级或 `libapp.so` 变更时触发一次重扫。
+2. **静态 `FontWeight` 与 `MiSans` 对象池解析（全 13 处标签）**：
+   - 通过扫描 `FontWeight` 阶梯（`cmp x1,#0x1f4/#0x258/#0x2bc`）静态提取 `w500` / `w600` / `w700` 对象池偏移，再通过与 `w600` 成对的 `stur wR,[xB,#0x23]` + `stur wR2,[xB,#0x13]` 唯一反推出 `"MiSans"` 字体名池偏移，冷启动即一次性改写全部 13 处桌面/文件夹与小组件标签（摆脱对硬编码偏移表的依赖）。
+3. **旋转状态标记原子同步与冷启动自愈（`split_layout.cpp` + `hyos_probe.cpp`）**：
+   - 在 `kpad_orient_dispatch` 中新增 `kPhaseGetOrientKey`、`kPhaseSaveOrientPref`、`kPhaseColdSyncKey`、`kPhaseColdSyncSave` 阶段，调用 Dart `GridController.getDbDataOrientationPreKey` / `saveDbDataOrientationValue` 将 `is_vertical_data_in_db_on_*_mode` 与当前活动布局对齐；当 Dart 侧不可用时自动回退到 `kpad_split_sync_pref_xml` 直接同步偏好 XML。
+   - `split_layout.cpp` 启动时检查数据库 `spanX` / `cellX` 越界（`max_col_extent()`）并执行冷启动自愈（日志 `split: cold-start self-healed ...`），消除升级/切屏后残留错位。
+
+
 
 
 

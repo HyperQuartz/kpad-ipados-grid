@@ -1,6 +1,6 @@
 id=kpad_ipados_grid
 name=KPad iPadOS Grid
-version=v1.0.1
-versionCode=101
+version=v1.4.0
+versionCode=140
 author=local
-description=HyperOS 4 (Flutter/Rust) 桌面的 iPadOS 化：横屏 6×5（cellw 135 / cellpad 119.27 dp，图标 60.7 dp = 174 px，icontop 18.9 dp，Dock 58.0 dp 独立收敛并同步 dockHeightPx，禁用 6×5 旋转重排）、竖屏 4×6 对齐 iPad mini 7（cellw 123.3 / cellpad 81.07 / cellh 129.5 / iconsize 56.0 / icontop 36.75 / toppad 76.5 / pdockicon 56.0 dp）、统一图标与文件夹对齐、标签字号 12.0 dp / w600 Semibold（fontFamily=MiSans）。支持 com.miui.home 8.01.02.8604/9259 与 8.01.03.308。调试开关：padgrid=0、iconsnap=0、snaplive=0、cellw/cellpad/rows/cellh/iconsize/icontop/dockicon/pdockicon/labelsize/labelwt/cellshift/padtop/indspace、probes=1。
+description=HyperOS 4 (Flutter/Rust) 桌面的 iPadOS 化：横屏 6×5（cellw 135 / cellpad 119.27 dp，图标 60.7 dp = 174 px，icontop 18.9 dp，Dock 58.0 dp 独立收敛并同步 dockHeightPx，禁用 6×5 旋转重排）、竖屏 4×6 对齐 iPad mini（cellw 138 / cellpad 51.67 / cellh 134 / iconsize 59.5 / icontop 37.25 / toppad 60 / indicator 44 / pdockicon 58 / Dock 高 86、最小高 58 dp）、统一图标与文件夹对齐、标签字号 12.0 dp / w600 Semibold（fontFamily=MiSans）。支持免维护跨版本自动扫描定位与缓存、全 13 处桌面/文件夹/小组件标签字重与 MiSans 字体静态解析、旋转状态标记（is_vertical_data_in_db_on_*_mode）双向同步与冷启动自愈、com.miui.home 8.01.02.8604/9259、8.01.03.308/311 及后续升级版。调试开关：padgrid=0、splitlayout=0、splitreset=1、iconsnap=0、snaplive=0、cellw/cellpad/rows/cellh/iconsize/icontop/dockicon/pdockicon/labelsize/labelwt/cellshift/padtop/indspace、probes=1。
