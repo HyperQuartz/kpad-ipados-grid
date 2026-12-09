@@ -177,6 +177,74 @@ bool scan_libapp_profile(const uint8_t *text_buf, size_t text_size, uint32_t tex
     out->snap_va = find_unique_exact(text_buf, text_size, text_base_va, kSnap, 5);
     out->calc_minh_va = find_unique_exact(text_buf, text_size, text_base_va, kCalcMinH, 4);
 
+    // hidearrow: LauncherIndicatorState._getCurrentIndicatorType `mov x0, #2` (0xd2800040) / `#0` (0xd2800000)
+    static constexpr MaskedWord kHideArrow[9] = {
+        {0xFFFFFFFFu, 0x372000a0u}, {0xFFFFFFBFu, 0xd2800000u}, {0xFFFFFFFFu, 0xaa1d03efu},
+        {0xFFFFFFFFu, 0xa8c179fdu}, {0xFFFFFFFFu, 0xd65f03c0u}, {0xFFFFFFFFu, 0xd2800000u},
+        {0xFFFFFFFFu, 0xaa1d03efu}, {0xFFFFFFFFu, 0xa8c179fdu}, {0xFFFFFFFFu, 0xd65f03c0u},
+    };
+    {
+        auto hits = find_masked(text_buf, text_size, text_base_va, kHideArrow, 9);
+        if (hits.size() == 1) out->hidearrow_va = hits[0] + 0x04u;
+    }
+
+    // dock_radius: Dock corner radius baseIconRadius `fmov d1, #16.0` (0x1e661001)
+    static constexpr MaskedWord kDockRadius[6] = {
+        {0xFFE01FFFu, 0x1e601001u}, {0xFFE0FC00u, 0x1e601800u}, {0xFFE0FC00u, 0x1e600800u},
+        {0xFFE0FC00u, 0x1e603800u}, {0xFFE0FC00u, 0x1e601800u}, {0xFFE0FC00u, 0x1e602800u},
+    };
+    {
+        auto hits = find_masked(text_buf, text_size, text_base_va, kDockRadius, 6);
+        if (hits.size() == 1) out->dock_radius_va = hits[0];
+    }
+
+    // screen_mb: GridController.screenMarginBottom prologue
+    static constexpr MaskedWord kScreenMb[10] = {
+        {0xFFFFFFFFu, 0xa9bf79fdu}, {0xFFFFFFFFu, 0xaa0f03fdu}, {0xFFFFFFFFu, 0xd10041efu},
+        {0xFFFFFFFFu, 0xaa0103e0u}, {0xFC000000u, 0x94000000u}, {0xFFFFFFFFu, 0x372000a0u},
+        {0xFFFFFFFFu, 0x6e201c00u}, {0xFFFFFFFFu, 0xaa1d03efu}, {0xFFFFFFFFu, 0xa8c179fdu},
+        {0xFFFFFFFFu, 0xd65f03c0u},
+    };
+    {
+        auto hits = find_masked(text_buf, text_size, text_base_va, kScreenMb, 10);
+        if (hits.size() == 1) out->screen_mb_va = hits[0];
+    }
+
+    // dot_size: _DotsIndicator._buildDotWithOpacity inactive & active Size(dotW, dotH) load sites
+    static constexpr MaskedWord kDotSize[6] = {
+        {0xFFC003FFu, 0x91400360u}, {0xFFC003FFu, 0xf9400000u}, {0xFFE00FFFu, 0xf80003a1u},
+        {0x00000000u, 0x00000000u}, {0xFFE00FFFu, 0xfc0003a0u}, {0x00000000u, 0x00000000u},
+    };
+    {
+        auto hits = find_masked(text_buf, text_size, text_base_va, kDotSize, 6);
+        std::vector<uint32_t> valid;
+        for (uint32_t va : hits) {
+            size_t o = va - text_base_va;
+            uint32_t w3 = rd32(text_buf, o + 12);
+            uint32_t w5 = rd32(text_buf, o + 20);
+            bool ok3 = (w3 == 0xfc407000u) || ((w3 & 0xFFE01FFFu) == 0x1e601000u);
+            bool ok5 = (w5 == 0xfc40f001u) || ((w5 & 0xFFE01FFFu) == 0x1e601001u);
+            if (ok3 && ok5) valid.push_back(va);
+        }
+        std::vector<std::pair<uint32_t, uint32_t>> pairs;
+        for (size_t i = 0; i < valid.size(); ++i) {
+            for (size_t j = i + 1; j < valid.size(); ++j) {
+                if (valid[j] - valid[i] < 0x800u) {
+                    size_t o1 = valid[i] - text_base_va;
+                    size_t o2 = valid[j] - text_base_va;
+                    if (rd32(text_buf, o1) == rd32(text_buf, o2) &&
+                        rd32(text_buf, o1 + 4) == rd32(text_buf, o2 + 4)) {
+                        pairs.push_back({valid[i], valid[j]});
+                    }
+                }
+            }
+        }
+        if (pairs.size() == 1) {
+            out->dot_size_va[0] = pairs[0].first;
+            out->dot_size_va[1] = pairs[0].second;
+        }
+    }
+
     // orient_reflow: word 0 may be stock (0xb50000a0) or patched (0x14000003)
     static constexpr MaskedWord kOrientReflow[5] = {
         {0u, 0u},
@@ -207,15 +275,18 @@ bool scan_libapp_profile(const uint8_t *text_buf, size_t text_size, uint32_t tex
         if (hits.size() == 1) out->indspace_va = hits[0] + 0x10u;
     }
 
-    // pad_rows: mov x2,#6; mov x0,#4; b +0xc; mov x2,#4/#5; mov x0,#6; lsl; stur; lsl; stur
+    // pad_rows: mov x2,#6; mov x0,#4/#5; b +0xc; mov x2,#4/#5; mov x0,#6; lsl; stur; lsl; stur
     static constexpr MaskedWord kPadRows[9] = {
-        {0xFFFFFFFFu, 0x54000081u}, {0xFFFFFFFFu, 0xd28000c2u}, {0xFFFFFFFFu, 0xd2800080u},
+        {0xFFFFFFFFu, 0x54000081u}, {0xFFFFFFFFu, 0xd28000c2u}, {0xFFFFFFDFu, 0xd2800080u},
         {0xFFFFFFFFu, 0x14000003u}, {0xFFFFFFDFu, 0xd2800082u}, {0xFFFFFFFFu, 0xd28000c0u},
         {0xFFFFFFFFu, 0xd37ff843u}, {0xFFFFFFFFu, 0xf81e03a3u}, {0xFFFFFFFFu, 0xd37ff802u},
     };
     {
         auto hits = find_masked(text_buf, text_size, text_base_va, kPadRows, 9);
-        if (hits.size() == 1) out->pad_rows_va = hits[0] + 0x10u;
+        if (hits.size() == 1) {
+            out->pad_port_cols_va = hits[0] + 0x08u;
+            out->pad_rows_va = hits[0] + 0x10u;
+        }
     }
 
     // phone_cols: mov x1, x0; mov x2, #4/#6; stur x0,[x29,#-0x10]; bl; mov x1,x0; ldur x0,[x29,#-0x10]; ldur w2,[x0,#0xf]

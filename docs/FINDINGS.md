@@ -743,6 +743,103 @@ stur d0,[x29,#-0x58]                                             ← 第 4 条�
   - `hyos_probe.cpp` 在 `LauncherModelManager.loadData` 入口挂钩 `hc_load_data_entry` -> `kpad_pre_load_data` -> `kpad_split_pre_load`，在桌面读取 SQLite 之前先完成跨方向数据库与 `is_vertical_data_in_db_on_*_mode` 预对齐，彻底避免 `flushPosInvalidItems` 误驱逐。
   - `split_layout.cpp` 在冷启动 Case C 额外增加 `protect_old_sidecar` 护栏：若旧方向 sidecar 原有第 5/6 列（或竖屏第 6 行）图标而当前活动库已被截断，则拒绝覆盖旧方向 sidecar。
 
+### 24. 竖屏升级为 iPad mini 纯图标 `5×6` 网格（v1.5.0，2026-12-06）
+
+- **网格补丁**：`PadRowColHandler.handle` 中竖屏列数位于 `pad_rows_va - 0x08`（`mov x0, #4` = `0xd2800080` → `mov x0, #5` = `0xd28000a0`）。`dart_scanner.cpp` 新增 `pad_port_cols_va` 自动解析（`kVaCacheVersion` 升至 `5`），`hyos_probe.cpp` 通过 `debug.kpad.pcols` 控制（默认 `5`，设 `4` 可回退 `4×6`）。
+- **汇编与热切换兼容**：`hc_build_children_entry`、`hc_snap_entry`、`hc_dock_d0_entry`、`hc_dock_d1_entry`、`hc_toppad_entry`、`hc_p_dockh_entry` 全部同时识别 `4` 列与 `5` 列为竖屏；`GridController.saveDbDataOrientationValue` 原厂仅以 `cols == 4` 判定写入 `is_vertical_data_in_db_on_*_mode = true`，因此 `kpad_orient_dispatch` 传给 Dart 的参数保持 `cols == 6 ? 6 : 4`。
+- **独立布局升级重排**：`split_layout.cpp` 新增 `orient_meta` 表记录各向列/行数，检测到竖屏从 `4×6` 升级到 `5×6`（或切换 `pcols`）时自动按新网格顺序重排，并同步扩展 `find_active_db` 按最新修改时间识别 `launcher_rotatable*.db`。
+- **竖屏 `5×6` 几何默认值**：`pcellw=96.0`、`pcellpad=87.67`、`pcellh=130.0`、`piconsize=58.5`、`picontop=35.75`、`ptoppad=84.0`、`pindh=44.0`（Dock 为 `pdockicon=58.5`、`pdockh=86.0`、`pdockhmargin=41.0`、`pdockminh=64.0`），与 iPad mini 实拍 5×6 纯图标页居中收拢比例一致（8 图标 Dock 满尺寸时第 6 行底→Dock 顶≈10.6%）。
+
+### 25. 抽屉箭头隐藏、纯图标 iPadOS 彻底对齐与手势条沉浸（v1.6.0，2026-12-09）
+
+- **新增 4 项跨版本扫描目标（`kVaCacheVersion = 6`）**：
+  - `hidearrow_va`：`LauncherIndicatorState._getCurrentIndicatorType` 尾部 `mov x0, #2` → `mov x0, #0`（`8604=0x113290c`, `308=0x1091630`, `311=0x1090510`），隐藏抽屉模式上箭头 `^` 且不影响上滑开抽屉；单页自动隐藏，多页常驻圆点。
+  - `dot_size_va[2]`：`_DotsIndicator._buildDotWithOpacity` 非激活/激活两处 `Size` 加载点改写为 `6.0 dp` 圆点（`debug.kpad.dotsize`）。
+  - `dock_radius_va`：Dock 背景布局计算 `fmov d1, #16.0` 改写为 `10.0 dp`（`debug.kpad.dockradius`），与 `kpad_ios_glass` 同心对齐。
+  - `screen_mb_va`：`GridController.screenMarginBottom + 0x28` 挂载 `hc_screen_mb_entry`，将横/竖屏 Dock 底边距（`dockbottom=18.0 dp` / `pdockbottom=16.0 dp`）与系统手势条解耦。实测开启 `hide_gesture_line=1` 后，Dock 仍稳定悬空于距底边 `52 px`（`2.77%`，对照 iPadOS 参考 `2.78%`）。
+- **横屏纯图标 `6×5` 对齐实测（`3008×1880`，`after_land.png`）**：
+  - `cellh=94.0`、`cellshift=8.5`、`dockh=84.0`、`lindh=36.0`、`indspace=6.0`、`dockbottom=18.0`。
+  - 实测 Row 1 顶 `164 px`（`8.72%`），Row 5 底 `1399 px`（`74.41%`，iPadOS 参考 `73.96%`），Row 5 → Dock 顶 `207 px`（`11.0%`），Dock `1606..1828 px`（`222 px` / `11.8%`），底边距 `52 px`（`2.77%`）。
+- **手势条沉浸与条宽 RRO**：新增 `KpadIosGestureFrameworkOverlay.apk`（`navigation_bar_height=0dp` / `navigation_bar_height_landscape=0dp`）与 `KpadIosGestureSystemUIOverlay.apk`（竖屏 `navigation_home_handle_width=190dp` / 横屏 `267dp`），在 `service.sh` 提权启用。
+
+### 26. v1.6.0 `/product/overlay` 并发挂载踩坑与 v1.6.1 隔离修复（2026-12-09）
+
+- **故障现象**：v1.6.0 重启卡死无法正常开机。对比启动日志发现 `kpad_ipados_grid` 于 `13:58:37` 先挂载了 `tmpfs` `/product/overlay`（内含 0 字节 `touch` 占位文件 + 逐文件 `--bind` 子挂载），2 秒后 `kpad_ios_statusbar` 于 `13:58:39` 无条件执行非递归 `mount --bind /product/overlay /dev/.kpad_po_orig`，剥离了全部子挂载并只暴露出 0 字节占位文件，随后以同样的 `tmpfs` 重挂导致 `/product/overlay` 下全部 52 个系统 RRO APK 变成 0 字节（且 `[ -r ... ]` 仅检查可读性未判非空，误报 `ok`）。
+- **修复方案（v1.6.1）**：
+  1. 两份手势条 RRO 改挂至独立的 **`/vendor/overlay`**（上下文 `u:object_r:vendor_overlay_file:s0`，目录属主 `0:2000`），不再触碰 `/product/overlay`。
+  2. 两份 RRO 均改为可变覆盖（`isStatic="false"`、`priority="100"`、`extractNativeLibs="false"`），由 `service.sh` 在 `sys.boot_completed=1` 后通过 `cmd overlay enable` + `set-priority highest` 启用，降低早期启动风险且优先级高于静态 `/product/overlay/DevicesOverlay.apk`。
+  3. `post-fs-data.sh` 改用递归 `mount --rbind`、`make_private_mount` 显式检查返回码，并用 `[ -s ... ]`（非空校验）验证自身及原厂 `/vendor/overlay` 文件后再完成挂载。
+  4. **限定符去重踩坑（v1.6.2）**：`aapt2 link` 默认会去重不同限定符下相同数值的资源，导致 `values-sw573dp` 等被剥离，被原生 `GestureLineOverlay.apk` 的 `(sw573dp) 16dp` 反超；加上 `--no-resource-deduping` 并补齐 `sw573dp`/`sw600dp`/`sw720dp`/`sw900dp` 等限定符及 `navigation_bar_height_portrait` 后，`NavigationBar0` 沉浸 `0dp` 生效。
+  5. **v1.6.3 精简**：移除两份系统手势条 RRO 挂载与 `service.sh` 启用逻辑，不改动系统小白条，仅保留桌面指示器隐藏/圆点对齐、iPadOS 网格/Dock 圆角及 `screenMarginBottom` 解耦。
+  6. **v1.6.4 Dock 饱满度与 iPadOS 26 胶囊圆角**：扩展 `install_dockradius_patch` 支持最高 `30.0` 的 `fmov d1` 编码，默认 `dockradius=22.0`、`dockh=87.0`、`pdockh=88.0`，对齐 iPadOS `~13%` Dock 高度与 iPadOS 26 胶囊大圆角。
+  7. **v1.6.5 左右外边距与 Dock 胶囊水平内边距对齐**：横屏 `cellw=144.0`、`cellpad=92.27` 使首/末列图标外边距达 `12.77%`（对齐 iPadOS 实拍 `12.81%`）；并在 `dock_radius_va + 0x20` 将 `fdiv d6, d3, d0` 改写为 `fmov d6, d3`（`debug.kpad.dockedge=1`），将 Dock 胶囊水平内边距由 `5.1 dp` 扩至 `10.2 dp`（总留白 `15.3 dp` ≈ 垂直 `14.5 dp`）。
+
+### 27. Dock 图标间距对齐 iPadOS 与横屏主网格居中收拢（v1.6.6，2026-12-09）
+
+- **`paddingRatio` 内联签名**：HyperOS 在每个 Dock 单格处内联计算 `itemWidth = iconSize + (iconSize × paddingRatio) / 2.0`——`8604` 版 20 处、`308 / 311` 版 16 处，全部紧跟在 `bl _dockGridConfig` 之后，且逐字共享同一段 8 指令序列与同一个池常量（各版仅一组池字，零变体）：
+
+  ```text
+  ldur w1, [x0, #0x6b]        0xb846b001   _dockGridConfig().iconConfig（压缩指针）
+  add  x1, x1, x28, lsl #32   0x8b1c8021
+  ldur d0, [x1, #0x17]        0xfc417020   Dock iconSize —— dockicon 的改写点 p[-1]
+  add  x17, x27, #P, lsl #12  (p[0] & 0xFFC003FF) == 0x91400371
+  ldr  d1, [x17, #O]          (p[1] & 0xFFC003FF) == 0xfd400221   paddingRatio —— 补丁点 p+1
+  fmul d2, d0, d1             0x1e610802
+  fmov d0, #2.0               0x1e601000
+  fdiv d1, d2, d0             0x1e601841
+  ```
+
+  | 桌面版本（`libapp.so` md5） | 命中数 | `p[0]` | `p[1]` | 池偏移 | `p[-3]` 文件偏移范围 |
+  |---|---|---|---|---|---|
+  | `8.01.02.8604`（`784d07f6…`） | 20 | `0x91405371`（`#0x14, lsl #12`） | `0xfd407a21`（`#0xf0`） | `0x140f0` | `0x9e6b60`–`0x1757558` |
+  | `8.01.03.308`（`71f0f0c5…`） | 16 | `0x91408771`（`#0x21, lsl #12`） | `0xfd431a21`（`#0x630`） | `0x21630` | `0x9d9218`–`0x184f6c8` |
+  | `8.01.03.311`（`9369282d…`） | 16 | `0x91408771`（`#0x21, lsl #12`） | `0xfd431a21`（`#0x630`） | `0x21630` | `0x9d9208`–`0x184e0a4` |
+
+  全部命中点均位于可执行 `PT_LOAD` 段内（两版均 `p_vaddr == p_offset`），落在 `dart_scanner` 给出的 `[min_va, max_va]` 扫描范围中；签名后紧随 `ldur d2, [x29, #0x1c]` 与 `0x1e612843`。
+- **实现**（`install_dockgap_patches()`）：运行时线性扫描可执行段 `[min_va + 12, max_va − 20]`，命中后用 `clone_page_write` 把 `p[1]` 原地替换成 `fmov d1, #imm`。`fmov` 立即数编码有限，`debug.kpad.dockgap` 在 `0.4375`（`0x1e6b9001`）–`0.625`（`0x1e6c9001`）共 7 档中取最接近值，默认 `0.5625`（`0x1e6c5001`），`-1` 关闭。以首次命中的 `(p[0], p[1])` 作池字基准、后续命中必须完全一致，防止误伤形似序列；不新增缓存字段、不改 `ResolvedProfile`。两版分别触及 13 / 11 个独立代码页。
+- **调用顺序铁律**：必须在 `install_dockicon_patches()` 之前——后者的锚点正是同一个 `bl _dockGridConfig`，并把 `p[-1]`（`0xfc417020`）改写成 `bl tramp`；顺序颠倒则 `dockgap` 匹配数归零。与 `install_dockheight_scale_patches()` 的特征码不同（其池加载目标是 `d2`，`0xfd400222`），补丁字互不重叠。日志断言：`dockgap: patched 16 sites (ratio=0.5625 word=0x1e6c5001)`（`308 / 311`）或 `20 sites`（`8604`）。
+- **`dockgap` 与 `dockedge` 的联动**：记 `G = itemWidth − iconSize = iconSize × ratio / 2`（相邻图标净间距），`edgeSpacing = G / 2`（原厂 `fdiv d6, d3, d0`；`dockedge=1` 改写为 `fmov d6, d3` 即不除 2），图标在单格内居中，故玻璃边到首/末图标 = `edgeSpacing + G / 2`（v1.6.5 的 `15.3 dp` 与此吻合）：
+
+  | 配置 | 净间距 `G` | `edgeSpacing` | 玻璃→图标 | 上下内留白 |
+  |---|---|---|---|---|
+  | 原厂（`ratio ≈ 0.3517`，`edge = 0`） | `10.20 dp`（`0.175×`） | `5.10 dp` | `10.20 dp` | `14.5 dp` |
+  | v1.6.5（`ratio ≈ 0.3517`，`edge = 1`） | `10.20 dp`（`0.175×`） | `10.20 dp` | `15.30 dp` | `14.5 dp` |
+  | **v1.6.6（`ratio = 0.5625`，`edge = 0`）** | **`16.31 dp`（`0.281×`）** | `8.16 dp` | **`16.31 dp`** | `14.5 dp` |
+  | `ratio = 0.5625` + `edge = 1` | `16.31 dp`（`0.281×`） | `16.31 dp` | `24.47 dp` | `14.5 dp` |
+
+  `paddingRatio` 扩大后若仍保留 `dockedge = 1`，左右内边距会涨到 `24.5 dp`（`70 px`），头重脚轻，所以 v1.6.6 把 `dockedge` 默认值回退为 `0`（仅显式 `=1` 开启）。
+- **横屏主网格居中收拢**：`cellw 144.0 → 131.0`、`cellpad 92.27 → 131.27`（`2 × 131.27 + 6 × 131.0 = 1048.54 dp` 精确居中）。首/末列图标外边距 `cellpad + (cellw − iconsize) / 2 = 166.42 dp = 477 px`，即 `12.77% → 15.87% W`（iPad mini `15.5%–16.8%`）；水平净间距 `131.0 − 60.7 = 70.3 dp`（`≈202 px`，`1.37× → 1.16×` 图标宽）。
+- **竖屏影响**：`paddingRatio` 补丁不分方向。竖屏 `pdockicon = 58.5` 时单格 `74.95 dp`、`edgeSpacing = 8.23 dp`，8 图标 Dock 总宽 `616.1 dp`（可用 `614.3 dp`，`scale ≈ 0.997`，几乎 1:1）。
+- **真机实测（`3008×1880`，桌面 `8.01.03.311`，`pid 29676`，2026-12-09 16:29）**：
+  - 日志硬断言全过：`dart cfg cellw=131.00 cellpad=131.27 dp`、`dockh_scale: patched 6 sites (scale=1.5000)`、**`dockgap: patched 16 sites (ratio=0.5625 word=0x1e6c5001)`**、`dockradius: patched 0x1e66d001` 且**无** `dockedge: patched … -> 0x1e604066`、`ready … dockgap=16 dockhscale=6`，无 crash / tombstone，`miui_safe_mode=0`。
+  - Flutter Dock 几何：`itemCount=12 itemSize=Size(74.3, 87.0) edgeSpacing=(8.2, 8.2, 0.0, 0.0)`，`bgBounds=98.7..949.8`（`851.1 dp` 宽 = `11 × 74.3` 图标 + `17.4` 分隔项 + `2 × 8.2` 两端留白）。
+
+  | 测量项 | v1.6.5 实测 | v1.6.6 实测 | 目标 |
+  |---|---|---|---|
+  | Col 1 / Col 6 图标外边距 | `384 px` / `385 px`（`12.77% / 12.80%`） | **`478 px` / `478 px`（`15.89% / 15.89%`）** | `475–480 px` ✓ |
+  | 左右对称误差 | `1 px` | **`0 px`** | `≤ 3 px` ✓ |
+  | 图标水平净间距 | `240 px`（`1.39×`） | **`202–204 px`（均值 `202.8`，`1.17×`）** | `200–204 px` ✓ |
+  | 图标上边距 | `164–166 px`（`8.78% H`） | `164–166 px`（`8.78% H`） | 未漂移 ✓ |
+  | Dock 胶囊宽 | `2240 px`（`384..2624`） | **`2439 px`（`285..2724`）** | 增宽约 `9%` ✓ |
+  | Dock 内相邻图标净间距 | `30–31 px`（无障碍 `29 px`） | **`47–49 px`（无障碍 `46–47 px`）** | `46–48 px` ✓ |
+  | 末位图标右缘→玻璃边 | `≈664 px`（右侧全在动态区之后） | `≈47–49 px`（无障碍 `48 px`） | 约 `46–48 px` ✓ |
+  | 胶囊高度 / 底边距 | `249 px` / `52 px` | `249 px` / `52 px` | `247 / 52 px` ✓ |
+  | 槽位左缘→玻璃 | `29 px` | `22 px`（槽左 `307−285`） | `8.2 dp = 23.5 px` ✓ |
+
+  > 注：Dock 右侧为「最近使用」动态区，条目数随使用变化（本次 11 图标 + 1 个 `50 px` 分隔项 = `itemCount 12`），像素测量取「8 个固定图标段内」的相邻净间距，以免跨分隔线的间隔污染统计。
+- **竖屏回归（`1880×3008`，11 图标 + 1 分隔项）**：5×6 网格 30 图标正常、未受影响；Dock 全部 11 个图标完整、未裁切、未越界，胶囊左右留白均匀。但 11 个图标超出 `614.3 dp` 的 8 图标基准，Flutter 按 `ScaleDown` 压缩到 `itemSize=Size(53.8, 64.0)`（图标约 `42 dp ≈ 120 px`，v1.6.5 同时 11 图标约 `130 px`）。8 图标时才是设计目标 `616.1 dp`（`scale ≈ 0.997`，`≈ 58.5 dp` 不缩水）；如需在 11 图标下更接近 v1.6.5 的观感，可设 `debug.kpad.dockgap=0.53125`（横屏净间距回落至 `15.4 dp = 0.266×`，略窄于 iPadOS）。
+
+### 28. Dock 同心胶囊圆角收敛与图标轮廓对比（v1.7.0，2026-12-09）
+
+- **iPadOS 26 规范与实拍核查**：Apple Liquid Glass 中 `.glassEffect(in: .capsule)`（两端 `50%` 纯半圆）用于悬浮 Tab Bar / 工具栏；而 **iPadOS 26 主屏 Dock** 采用 **`ConcentricRectangle` 同心圆角**（外框圆角 = 内部图标圆角 + 内边距，实拍约占 Dock 高度 `35%–42%`，两端仍保留极短直边，而非 `50%` 纯药丸）。图标方面，iOS 26 较 iOS 18（`22.37%`）略微变圆至约 `25.89%–26.0%`（`60%` 连续曲率平滑）。
+- **本机 HyperOS 4 图标圆角重测（`3008×1880`，Row 1 5 个纯背景统一蒙版图标，`174–175 px`）**：
+  - 实测对角线 45° 内缩 `d45 = 13.85 px`（`7.94%`），整条拐角轮廓拟合连续曲率模型 **`R ≈ 26.5%`、平滑度 `~40%`**，平均误差仅 `0.18 px`（纯 G1 圆弧误差 `0.25 px`，整图拉梅超椭圆 `n ≈ 4.28`）。
+  - 与 **iOS 26 Squircle（`R = 25.89%`、平滑度 `60%`）** 整条拐角平均误差仅 **`0.47 px`**（肉眼几乎无法分辨），无需改动系统图标蒙版。
+- **HyperOS Dock 圆角公式与 `v1.7.0` 收敛**：
+  - `dock_radius_va` 后 6 条指令实测计算 `dockRadius = (dockHeight - iconSize) / 2 + scale × baseIconRadius`（本机默认已自动加上 `verticalPad = 14.5 dp`）。
+  - 因此默认 `debug.kpad.dockradius = 22.0 dp` 时，实际渲染圆角为 `14.5 + 22.0 = 36.5 dp`（占 `87 dp` Dock 高度的 **`42.0%`**），精确对齐 iPadOS 26 同心胶囊；若设为单条 `fmov` 上限 `30.0 dp`，实际得 `44.5 dp > 43.5 dp`，已直接钳位为 `50%` 纯半圆。
+  - `v1.7.0` 移除 `v1.6.7` 中冗余的 16 字节 trampoline 分支，`dockradius` 收敛回 `22.0 dp` 默认值与单条 4 字节 `fmov d1` 补丁。
+
 
 
 

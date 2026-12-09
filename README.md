@@ -4,9 +4,9 @@
 
 **REDMI K Pad 2（HyperOS 4）原生桌面 iPadOS 化布局模块**
 
-不换第三方桌面，完整保留 HyperOS 系统手势与最近任务，将原生桌面改造为 iPadOS 风格的 **横屏 6×5** 与 **竖屏 4×6** 网格。
+不换第三方桌面，完整保留 HyperOS 系统手势与最近任务，将原生桌面改造为 iPadOS 风格的 **横屏 6×5** 与 **竖屏 5×6**（纯图标居中收拢，支持 `pcols=4` 回退 `4×6`）网格。
 
-![Version](https://img.shields.io/badge/version-v1.4.0-blue)
+![Version](https://img.shields.io/badge/version-v1.7.0-blue)
 ![Platform](https://img.shields.io/badge/HyperOS-4%20(Android%2016)-orange)
 ![Arch](https://img.shields.io/badge/arch-arm64--v8a-green)
 ![Root](https://img.shields.io/badge/Root-SukiSU%20%2F%20KernelSU%20%2B%20Zygisk-lightgrey)
@@ -36,58 +36,62 @@
 | 视觉项 | HyperOS 原厂 (`6×4`) | 本模块已实现 (`6×5` iPadOS 风格) | 观感与对齐效果 |
 |---|---|---|---|
 | **网格行列** | `6 列 × 4 行` | **`6 列 × 5 行`** | 从 4 行提升至 iPadOS 高密度 5 行排布 |
-| **单元格宽** (`cellw`) | `125.04 dp` (`359 px`) | **`135.0 dp`** (`≈388 px`) | 适度放宽单格占位，图标横向呼吸感更好 |
-| **水平外边距** (`cellpad`) | `149.08 dp` (`428 px`) | **`119.27 dp`** (`≈342 px`) | 收窄两侧大留白并严格左右居中，扩大主网格区占比 |
-| **单元格高** (`cellh`) | `125.04 dp` (`359 px`) | **`98.5 dp`** (`≈283 px`) | 紧凑行高，完整容纳 5 行图标而不裁切 |
+| **单元格宽** (`cellw`) | `125.04 dp` (`359 px`) | **`131.0 dp`** (`≈376 px`) | 对齐 iPad mini 居中收拢：图标水平净间距 `70.3 dp`（`≈202 px`，`1.16×` 图标宽） |
+| **水平外边距** (`cellpad`) | `149.08 dp` (`428 px`) | **`131.27 dp`** (`≈377 px`) | 主网格居中收拢，外侧图标距屏边 `15.87%`（`≈477 px`，对齐 iPad mini `15.5%–16.8%`） |
+| **单元格高** (`cellh`) | `125.04 dp` (`359 px`) | **`94.0 dp`** (`≈270 px`) | 紧凑纯图标 5 行行高，对齐 iPadOS 6×5 纵向节奏（Row 5 底 `74.4%`） |
 | **图标尺寸** (`iconsize`) | `≈58.07 dp` (`≈167 px`) | **`60.7 dp`** (`174 px`) | 图标与文件夹缩略图大小统一；桌面普通图标由 `ShortcutConfigManager.initConfig` 快照驱动 |
-| **图标顶部偏移** (`icontop`) | `33.48 dp`（文件夹固定偏低） | **`18.9 dp`** (`(cellh - iconsize)/2`) | 文件夹与普通图标严格水平居中平齐 |
-| **首行顶部偏移** (`toppad`) | 原厂基线 | **原厂 `+10.8 dp`** | 下移首行，平衡顶部与底部视觉重心 |
-| **页面指示器间距** (`indspace`) | 原厂默认 | **`3.0 dp`** | 贴近 Dock 与网格底部，减少空隙 |
-| **Dock 图标尺寸** (`dockicon`) | `≈58.07 dp`（与桌面强绑定） | **`58.0 dp`**（`dockHeightPx` 同步为 `78.3 dp`） | 与桌面解耦，保留端帽余量并同步窗口/容器高度 |
+| **图标顶部偏移** (`icontop`) | `33.48 dp`（文件夹固定偏低） | **`16.65 dp`** (`(cellh - iconsize)/2`) | 文件夹与普通图标严格水平居中平齐 |
+| **首行顶部偏移** (`toppad`) | 原厂基线 | **原厂 `+8.5 dp`** | 对齐 iPadOS 纯图标首行距顶（`8.72%`）与底部呼吸空间 |
+| **页面指示器间距** (`indspace` / `lindh`) | 原厂默认 | **`6.0 dp` / `36.0 dp`** | 多页圆点缩至 `6.0 dp` 并垂直居中对齐 iPadOS；单页自动隐藏 |
+| **Dock 图标 / 容器 / 圆角 / 底边距 / 图标间距** | `≈58.07 dp` / 默认 / `10.2 dp` | **`58.0` / `87.0` / `22.0`（实得 `36.5 dp` 同心胶囊） / `18.0 dp` / `16.31 dp`** | 独立解耦 `dockbottom`，即使系统隐藏小白条仍保持 `52 px`（`2.77%`）悬空；`dockradius=22.0` 叠加 `14.5 dp` 垂直留白实得 `36.5 dp`（Dock 高的 `42%`）同心胶囊对齐 iPadOS 26（设 `30.0` 可钳位至 `50%` 纯半圆）；图标间距 `0.281×` 图标宽对齐 iPadOS `0.286×–0.299×`，左右内留白 `16.31 dp` 与上下 `14.5 dp` 平衡 |
 | **图标标签排版** | `14.0 dp` / 默认字重 | **`12.0 dp` / `w600 Semibold` (`MiSans`)** | 配合 [kpad-ios-fonts](https://github.com/MakeHyperLikeIos/kpad-ios-fonts) 呈经典苹方 Semibold / SF Pro Text 效果 |
 
-### 2. 竖屏外观对照（`1880 × 3008`，对齐 iPad mini 7 `4×6`）
+### 2. 竖屏外观对照（`1880 × 3008`，对齐 iPad mini 纯图标 `5×6`）
 
-| 视觉项 | HyperOS 原厂 (`4×6`) | 本模块已实现 (`4×6` 对齐 iPad mini 7) | 说明 |
+| 视觉项 | HyperOS 原厂 (`4×6`) | 本模块已实现 (`5×6` 对齐 iPad mini，可设 `pcols=4` 回退 `4×6`) | 说明 |
 |---|---|---|---|
-| **网格行列** | `4 列 × 6 行` | **`4 列 × 6 行`** | 保持 4×6 结构，按真机 iPad mini 7 比例重算间距 |
-| **单元格宽** (`pcellw`) | `125.04 dp` (`359 px`) | **`138.0 dp`** | 4 列铺满，左右留白约 13.9% |
-| **水平外边距** (`pcellpad`) | `≈77.7 dp` (`223 px`) | **`51.67 dp`** | 与 `pcellw` 精确居中（`2×pad + 4×w = 655.34 dp`） |
-| **单元格高** (`pcellh`) | `125.04 dp` (`359 px`) | **`134.0 dp`** | 近似方形单元格 |
-| **图标尺寸** (`piconsize`) | `≈58.07 dp` | **`59.5 dp`** | 与横屏 `60.7 dp` 视觉一致 |
-| **图标顶部偏移** (`picontop`) | 原厂默认 | **`37.25 dp`** (`(pcellh - piconsize)/2`) | 文件夹与图标垂直居中对齐 |
-| **首行顶部偏移** (`ptoppad`) | `≈117.7 dp` (`338 px`) | **`60.0 dp`** | 减少竖屏顶部空白 |
-| **页面指示器区高** (`pindh`) | `86.29 dp` | **`44.0 dp`** | 消除第 6 行与 Dock 之间的断层 |
-| **Dock** (`pdockicon` / `pdockh` / `pdockhmargin` / `pdockminh`) | 13 图标被压扁至 `52.8 dp` | **`58.0` / `86.0` / `41.0` / `58.0 dp`** | 13 图标时容器不低于 `58 dp`，图标/胶囊比例≈iPad mini 1:1.45 |
+| **网格行列** | `4 列 × 6 行` | **`5 列 × 6 行`**（`pcols=4` 可切 `4×6`） | 30 格与横屏 `6×5` 容量 1:1 对称 |
+| **单元格宽** (`pcellw`) | `125.04 dp` (`359 px`) | **`96.0 dp`**（`4×6` 为 `138.0 dp`） | 5 列居中收拢，左右留白宽于 Dock |
+| **水平外边距** (`pcellpad`) | `≈77.7 dp` (`223 px`) | **`87.67 dp`**（`4×6` 为 `51.67 dp`） | 与 `pcellw` 精确居中（`2×pad + 5×w = 655.34 dp`） |
+| **单元格高** (`pcellh`) | `125.04 dp` (`359 px`) | **`130.0 dp`**（`4×6` 为 `134.0 dp`） | 与 iPad mini 竖屏 5×6 行距比例一致 |
+| **图标尺寸** (`piconsize`) | `≈58.07 dp` | **`58.5 dp`**（`4×6` 为 `59.5 dp`） | 与 Dock `58.5 dp` 尺寸统一 |
+| **图标顶部偏移** (`picontop`) | 原厂默认 | **`35.75 dp`** (`(pcellh - piconsize)/2`) | 文件夹与图标垂直居中对齐 |
+| **首行顶部偏移** (`ptoppad`) | `≈117.7 dp` (`338 px`) | **`84.0 dp`**（`4×6` 为 `60.0 dp`） | 还原 iPad mini 竖屏顶部呼吸留白 |
+| **页面指示器区高** (`pindh`) | `86.29 dp` | **`44.0 dp`** | 平衡第 6 行与 Dock 之间的间距 |
+| **Dock** (`pdockicon` / `pdockh` / `pdockhmargin` / `pdockminh`) | 13 图标被压扁至 `52.8 dp` | **`58.5` / `88.0` / `41.0` / `64.0 dp`** | 8 图标 1:1 满尺寸，多图标时容器不低于 `64 dp` |
 
 ---
 
 ## ✨ 其他核心已实现功能
 
 - **原生桌面无损注入**：基于 Zygisk Next API v4 + HyperOS Runtime API v1，在 `hyos_spawner` 的 `onAppSpecialized` 阶段命中 `com.miui.home`（Flutter AOT `libapp.so`），完整保留原厂流畅度、手势与最近任务。
-- **横竖屏独立布局记忆（iPadOS 风格）**：旁路数据库独立保存横屏 `6×5` 与竖屏 `4×6` 的主屏页面与图标/小组件坐标（Dock 与文件夹内部共享），首次转竖屏自动顺序拆页，新装/卸载应用自动补位与清理。
+- **横竖屏独立布局记忆（iPadOS 风格）**：旁路数据库独立保存横屏 `6×5` 与竖屏 `5×6`（或 `4×6`）的主屏页面与图标/小组件坐标（Dock 与文件夹内部共享），切换列数或首次转竖屏时自动重排，新装/卸载应用自动补位与清理。
 - **防重叠与旋转写库保护**：
   - `PadRowColHandler` / `PhoneRowColHandler` 静态补丁将横屏模型原生识别为 `6×5`。
   - `GridOccupancyController.onOrientationChanged` 补丁默认禁用 `6×5 ↔ 4×6` 写库重排，防止横竖屏切换后图标重叠或被 4 列逻辑写坏数据库。
   - **v1.4.0 根治旋转状态标记**：通过 Dart `GridController.getDbDataOrientationPreKey` / `saveDbDataOrientationValue`（及 XML 兜底）原子同步 `is_vertical_data_in_db_on_*_mode`，并在冷启动时自动检测与自愈跨列损坏行。
 - **免维护桌面升级适配（v1.4.0）**：内置 ARM64 指令/Stub 自动扫描器（`dart_scanner`）+ 磁盘 VA 缓存（`kpad_va_cache.bin`），在桌面版本升级后自动定位 `libapp.so` 与 `libapp_launcher.so` 偏移；并在冷启动阶段静态解析 `FontWeight` 与 `MiSans` 对象池偏移，统一改写全部 13 处桌面/文件夹/小组件标签 `TextStyle`。
 - **文件夹视图一致性**：协同加载 `libHyperCeilerNative.so` 引擎，确保打开或渲染文件夹时图标尺寸与桌面保持一致。
+- **抽屉模式箭头隐藏与 iPadOS 页面圆点对齐（v1.6.0）**：静态改写 `LauncherIndicatorState._getCurrentIndicatorType`，隐藏抽屉模式 Dock 上方的上箭头 `^`（仍完整保留桌面任意位置上滑呼出抽屉手势）；单页自动隐藏指示器，多页显示居中 `6.0 dp` 纯白圆点。
+- **底部手势条解耦（v1.6.3）**：挂钩 `GridController.screenMarginBottom` 将桌面 Dock 底边距与系统手势条高度解耦（默认横屏 `18.0 dp` / 竖屏 `16.0 dp`），即使系统开启「隐藏手势提示线」Dock 仍保持悬空不下沉（不主动改动系统手势条 RRO）。
+- **Dock 图标间距对齐 iPadOS 与横屏主网格居中收拢（v1.6.6）**：`install_dockgap_patches` 在 Dart AOT 内联的 Dock 单格宽度计算处（`itemWidth = iconSize + iconSize × paddingRatio / 2`，`8604` 版 20 处 / `308·311` 版 16 处，共享同一 `paddingRatio ≈ 0.3517` 池常量）将该池加载替换为 `fmov d1, #0.5625`，图标净间距由 `10.2 dp`（`0.175×`）增至 `16.31 dp`（`0.281×` 图标宽，对齐 iPadOS `0.286×–0.299×`）；同时横屏默认 `cellw 144 → 131`、`cellpad 92.27 → 131.27`，主网格外侧图标边距 `12.77% → 15.87%`（iPad mini 居中收拢风），`dockedge` 默认回退为 `0`。
+- **Dock 同心胶囊圆角对齐 iPadOS 26（v1.7.0）**：iPadOS 26 主屏 Dock 遵循 `ConcentricRectangle` 同心圆角（`≈35%–42%` Dock 高），HyperOS 内部按 `dockRadius = (dockHeight - iconSize)/2 + scale × baseIconRadius` 渲染；默认 `dockradius=22.0 dp` 叠加 `14.5 dp` 垂直留白实得 `36.5 dp`（`42% H`），单条 `fmov` 即可精确完成（零 trampoline 开销；若设为 `30.0 dp` 则实得 `44.5 dp` 钳位至 `50%` 纯半圆）。
 - **运行时属性热调**：所有核心参数支持通过 `setprop debug.kpad.*` 实时覆盖调试，或随时一键关闭回退原厂。
 
 ---
 
 ## 📦 安装使用
 
-前往 [Releases (v1.4.0)](https://github.com/MakeHyperLikeIos/kpad-ipados-grid/releases/tag/v1.4.0) 下载 `kpad-ipados-grid-v1.4.0.zip` 与 `install.sh`：
+前往 [Releases (v1.7.0)](https://github.com/MakeHyperLikeIos/kpad-ipados-grid/releases/tag/v1.7.0) 下载 `kpad-ipados-grid-v1.7.0.zip` 与 `install.sh`：
 
 - **方式一：电脑端一键刷入**（需连接 `adb` 且已授权 Root）
   ```bash
   bash install.sh
   ```
 - **方式二：手机端直接刷入**
-  在 SukiSU / KernelSU 管理器中直接安装 `kpad-ipados-grid-v1.4.0.zip` 并重启，或命令行执行：
+  在 SukiSU / KernelSU 管理器中直接安装 `kpad-ipados-grid-v1.7.0.zip` 并重启，或命令行执行：
   ```sh
-  /data/adb/ksud module install /sdcard/Download/kpad-ipados-grid-v1.4.0.zip
+  /data/adb/ksud module install /sdcard/Download/kpad-ipados-grid-v1.7.0.zip
   reboot
   ```
 
@@ -101,11 +105,16 @@
 | `debug.kpad.cellw` / `cellpad` / `cellh` / `rows` / `iconsize` / `icontop` | 覆盖横屏对应参数（dp） |
 | `debug.kpad.iconsnap=0` | 关闭图标尺寸快照 splice（桌面普通图标回到原厂尺寸，文件夹/Dock 仍生效） |
 | `debug.kpad.snaplive=0` | 快照生效但不改写 live `IconConfig`（图标解码按原厂尺寸，略软） |
+| `debug.kpad.pcols` | 竖屏列数（默认 `5`，可设为 `4` 回退 `4×6` 布局） |
 | `debug.kpad.pcellw` / `pcellpad` / `pcellh` / `piconsize` / `picontop` / `ptoppad` / `pindh` | 覆盖竖屏对应参数（dp） |
-| `debug.kpad.pdockh` / `pdockhmargin` / `pdockminh` | 竖屏 Dock 高度 / 水平总边距 / 多图标最小高度（默认 `86` / `41` / `58 dp`，`-1` 禁用） |
-| `debug.kpad.cellshift` | 横屏首行顶部增量（默认 `10.8 dp`；`0` 关闭） |
-| `debug.kpad.indspace` | 页面指示器上边距（默认 `3.0 dp`） |
-| `debug.kpad.dockicon` / `pdockicon` | 横/竖屏 Dock 图标尺寸（默认 `58.0` / `58.0 dp`，`-1` 禁用解耦） |
+| `debug.kpad.pdockh` / `pdockhmargin` / `pdockminh` | 竖屏 Dock 高度 / 水平总边距 / 多图标最小高度（默认 `88` / `41` / `64 dp`，`-1` 禁用） |
+| `debug.kpad.cellshift` | 横屏首行顶部增量（默认 `8.5 dp`；`0` 关闭） |
+| `debug.kpad.indspace` / `lindh` / `dotsize` | 页面指示器上边距（`6.0 dp`）、横屏指示器区高（`36.0 dp`）、圆点直径（`6.0 dp`，`-1` 禁用） |
+| `debug.kpad.hidearrow` | 隐藏抽屉模式上箭头（默认 `1`，`0` 恢复原厂箭头） |
+| `debug.kpad.dockicon` / `dockh` / `dockradius` / `dockbottom` | 横屏 Dock 图标（`58.0 dp`）、容器高（`87.0 dp`）、基准圆角（默认 `22.0 dp`，叠加 `14.5 dp` 垂直留白实得 `36.5 dp` 同心胶囊对齐 iPadOS 26；设 `30.0` 可钳位至 `50%` 纯半圆；`-1` 不改）、解耦底边距（`18.0 dp`） |
+| `debug.kpad.dockgap` | Dock 内图标间距比例（默认 `0.5625`，净间距 `16.31 dp = 0.281×` 图标宽，对齐 iPadOS `0.286×–0.299×`；`0.4375`–`0.625` 之间取最接近档位；`-1` 恢复原厂 `0.3517` 即 `10.2 dp`） |
+| `debug.kpad.dockedge` | Dock 胶囊水平内边距加倍（默认 `0` 关闭；设 `1` 时 `edgeSpacing` 不再除以 2，v1.6.5 的默认行为） |
+| `debug.kpad.pdockicon` / `pdockbottom` | 竖屏 Dock 图标尺寸（`58.5 dp`）与解耦底边距（`16.0 dp`） |
 | `debug.kpad.labelsize` / `labelwt` | 标签字号（默认 `12.0 dp`）与字重（默认 `600`） |
 | `debug.kpad.rotreflow=1` | 恢复原厂旋转写库重排（默认禁用） |
 | `debug.kpad.splitlayout=0` | 关闭横竖屏独立布局记忆（默认开启） |
@@ -138,7 +147,7 @@ baseline.md          原厂横竖屏像素与毫米级测量基线
 ```bash
 export ANDROID_NDK_HOME=/path/to/android-ndk
 bash tools/build.sh      # 编译并 strip libkpad_hyos.so
-bash tools/package.sh    # 生成 dist/kpad-ipados-grid-v1.4.0.zip
+bash tools/package.sh    # 生成 dist/kpad-ipados-grid-v1.7.0.zip
 ```
 
 ---

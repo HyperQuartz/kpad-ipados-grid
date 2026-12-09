@@ -1,6 +1,6 @@
 id=kpad_ipados_grid
 name=KPad iPadOS Grid
-version=v1.4.1
-versionCode=141
+version=v1.7.0
+versionCode=170
 author=local
-description=HyperOS 4 (Flutter/Rust) 桌面的 iPadOS 化：横屏 6×5（cellw 135 / cellpad 119.27 dp，图标 60.7 dp = 174 px，icontop 18.9 dp，Dock 58.0 dp 独立收敛并同步 dockHeightPx，禁用 6×5 旋转重排）、竖屏 4×6 对齐 iPad mini（cellw 138 / cellpad 51.67 / cellh 134 / iconsize 59.5 / icontop 37.25 / toppad 60 / indicator 44 / pdockicon 58 / Dock 高 86、最小高 58 dp）、统一图标与文件夹对齐、标签字号 12.0 dp / w600 Semibold（fontFamily=MiSans）。支持免维护跨版本自动扫描定位与缓存、全 13 处桌面/文件夹/小组件标签字重与 MiSans 字体静态解析、旋转状态标记（is_vertical_data_in_db_on_*_mode）双向同步与冷启动自愈、com.miui.home 8.01.02.8604/9259、8.01.03.308/311 及后续升级版。调试开关：padgrid=0、splitlayout=0、splitreset=1、iconsnap=0、snaplive=0、cellw/cellpad/rows/cellh/iconsize/icontop/dockicon/pdockicon/labelsize/labelwt/cellshift/padtop/indspace、probes=1。
+description=HyperOS 4 (Flutter/Rust) 桌面的 iPadOS 化：横屏 6×5 居中收拢（cellw 131 / cellpad 131.27 / cellh 94 / cellshift +8.5 / iconsize 60.7 / icontop 16.65 / Dock 高 87、图标 58、图标间距 0.281× 对齐 iPadOS、圆角 22dp（叠加垂直留白实得 36.5dp / 42% 同心胶囊对齐 iPadOS 26） / 底部 18dp 独立悬空，禁用 6×5 旋转重排）、竖屏默认 5×6 对齐 iPad mini 纯图标布局（cellw 96 / cellpad 87.67 / cellh 130 / iconsize 58.5 / icontop 35.75 / toppad 84 / indicator 44 / pdockicon 58.5 / Dock 高 88、最小高 64、底部 16dp，支持 debug.kpad.pcols=4 回退 4×6）；隐藏抽屉模式上箭头并保持上滑开抽屉、圆点尺寸 6dp 居中对齐 iPadOS。支持免维护跨版本自动扫描与缓存、全 13 处标签字重 w600/MiSans、旋转状态双向同步与冷启动自愈。

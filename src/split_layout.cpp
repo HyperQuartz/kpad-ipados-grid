@@ -341,27 +341,42 @@ bool mode_info(int64_t mode_idx, std::string *out_mode, std::string *out_dir) {
 
 bool find_active_db(const std::string &dir, const std::string &active_orient, std::string *out_path) {
     struct stat st{};
-    const char *preferred[2] = {nullptr, nullptr};
+    const char *preferred[3] = {nullptr, nullptr, nullptr};
     if (active_orient == "port") {
-        preferred[0] = "launcher_rotatable4x6.db";
-        preferred[1] = "launcher_rotatable6x5.db";
+        preferred[0] = "launcher_rotatable5x6.db";
+        preferred[1] = "launcher_rotatable4x6.db";
+        preferred[2] = "launcher_rotatable6x5.db";
     } else if (active_orient == "land") {
         preferred[0] = "launcher_rotatable6x5.db";
-        preferred[1] = "launcher_rotatable4x6.db";
-    }
-    for (const char *name : preferred) {
-        if (!name) continue;
-        std::string cand = dir + "/" + name;
-        if (stat(cand.c_str(), &st) == 0 && S_ISREG(st.st_mode)) {
-            *out_path = cand;
-            return true;
-        }
+        preferred[1] = "launcher_rotatable5x6.db";
+        preferred[2] = "launcher_rotatable4x6.db";
     }
 
+    auto pref_rank = [&](const std::string &path) -> int {
+        const char *slash = strrchr(path.c_str(), '/');
+        const char *base = slash ? (slash + 1) : path.c_str();
+        for (int i = 0; i < 3; ++i) {
+            if (preferred[i] && strcmp(base, preferred[i]) == 0) return i;
+        }
+        return 99;
+    };
+
     DIR *dp = opendir(dir.c_str());
-    if (!dp) return false;
+    if (!dp) {
+        for (const char *name : preferred) {
+            if (!name) continue;
+            std::string cand = dir + "/" + name;
+            if (stat(cand.c_str(), &st) == 0 && S_ISREG(st.st_mode)) {
+                *out_path = cand;
+                return true;
+            }
+        }
+        return false;
+    }
+
     std::string best_path;
     time_t best_mtime = 0;
+    int best_rank = 100;
     struct dirent *ent;
     while ((ent = readdir(dp)) != nullptr) {
         const char *name = ent->d_name;
@@ -370,9 +385,12 @@ bool find_active_db(const std::string &dir, const std::string &active_orient, st
         if (len < 3 || strcmp(name + len - 3, ".db") != 0) continue;
         std::string cand = dir + "/" + name;
         if (stat(cand.c_str(), &st) == 0 && S_ISREG(st.st_mode)) {
-            if (best_path.empty() || st.st_mtime > best_mtime) {
+            int r = pref_rank(cand);
+            if (best_path.empty() || st.st_mtime > best_mtime ||
+                (st.st_mtime == best_mtime && r < best_rank)) {
                 best_path = cand;
                 best_mtime = st.st_mtime;
+                best_rank = r;
             }
         }
     }
@@ -409,6 +427,13 @@ bool init_sidecar_schema(const SqliteApi &sq, void *db, const std::string &mode)
         "  span_x INTEGER NOT NULL,"
         "  span_y INTEGER NOT NULL,"
         "  PRIMARY KEY (mode, orient, item_id)"
+        ");"
+        "CREATE TABLE IF NOT EXISTS orient_meta ("
+        "  mode TEXT NOT NULL,"
+        "  orient TEXT NOT NULL,"
+        "  cols INTEGER NOT NULL,"
+        "  rows INTEGER NOT NULL,"
+        "  PRIMARY KEY (mode, orient)"
         ");";
     if (!exec_sql(sq, db, ddl)) return false;
 
@@ -418,6 +443,7 @@ bool init_sidecar_schema(const SqliteApi &sq, void *db, const std::string &mode)
             "DELETE FROM orient_state WHERE mode=?",
             "DELETE FROM orient_screens WHERE mode=?",
             "DELETE FROM orient_items WHERE mode=?",
+            "DELETE FROM orient_meta WHERE mode=?",
         };
         for (const char *s : del_sqls) {
             StmtGuard st(sq);
@@ -502,6 +528,21 @@ bool read_sidecar_state(const SqliteApi &sq, void *sidecar, const std::string &m
     return rc == kSqliteDone;
 }
 
+bool read_sidecar_meta(const SqliteApi &sq, void *sidecar, const std::string &mode,
+                       const std::string &orient, int *out_cols, int *out_rows) {
+    StmtGuard st(sq);
+    const char *sql = "SELECT cols, rows FROM orient_meta WHERE mode=? AND orient=?";
+    if (sq.prepare_v2(sidecar, sql, -1, &st.stmt, nullptr) != kSqliteOk) return false;
+    sq.bind_text(st.stmt, 1, mode.c_str(), static_cast<int>(mode.size()), kSqliteTransient);
+    sq.bind_text(st.stmt, 2, orient.c_str(), static_cast<int>(orient.size()), kSqliteTransient);
+    if (sq.step(st.stmt) == kSqliteRow) {
+        *out_cols = static_cast<int>(sq.column_int64(st.stmt, 0));
+        *out_rows = static_cast<int>(sq.column_int64(st.stmt, 1));
+        return true;
+    }
+    return false;
+}
+
 bool read_sidecar_layout(const SqliteApi &sq, void *sidecar, const std::string &mode,
                          const std::string &orient, std::vector<ScreenRow> *screens,
                          std::vector<SavedItem> *items) {
@@ -546,7 +587,8 @@ bool read_sidecar_layout(const SqliteApi &sq, void *sidecar, const std::string &
 }
 
 bool save_sidecar_layout(const SqliteApi &sq, void *sidecar, const std::string &mode,
-                         const std::string &orient, const std::vector<ScreenRow> &screens,
+                         const std::string &orient, int grid_cols, int grid_rows,
+                         const std::vector<ScreenRow> &screens,
                          const std::vector<ItemRow> &items, const std::string *new_active_orient,
                          int64_t now_ms) {
     if (!exec_sql(sq, sidecar, "BEGIN IMMEDIATE")) return false;
@@ -613,6 +655,17 @@ bool save_sidecar_layout(const SqliteApi &sq, void *sidecar, const std::string &
             sq.bind_int64(st.stmt, 9, it.span_y);
             if (sq.step(st.stmt) != kSqliteDone) return rollback_fail();
         }
+    }
+    {
+        StmtGuard st(sq);
+        const char *sql =
+            "INSERT OR REPLACE INTO orient_meta (mode, orient, cols, rows) VALUES (?, ?, ?, ?)";
+        if (sq.prepare_v2(sidecar, sql, -1, &st.stmt, nullptr) != kSqliteOk) return rollback_fail();
+        sq.bind_text(st.stmt, 1, mode.c_str(), static_cast<int>(mode.size()), kSqliteTransient);
+        sq.bind_text(st.stmt, 2, orient.c_str(), static_cast<int>(orient.size()), kSqliteTransient);
+        sq.bind_int64(st.stmt, 3, grid_cols);
+        sq.bind_int64(st.stmt, 4, grid_rows);
+        if (sq.step(st.stmt) != kSqliteDone) return rollback_fail();
     }
     if (new_active_orient) {
         StmtGuard st(sq);
@@ -993,7 +1046,7 @@ extern "C" void kpad_split_mark_hotswap_done(int64_t total_us) {
 
 extern "C" int kpad_split_on_orient(int64_t new_cols, int64_t mode_idx,
                                     const KpadLiveSnapshot *live_mem) {
-    if (new_cols != 6 && new_cols != 4) {
+    if (new_cols != 6 && new_cols != 5 && new_cols != 4) {
         slog("split: ignoring cols=%lld mode=%lld", static_cast<long long>(new_cols),
              static_cast<long long>(mode_idx));
         return 0;
@@ -1107,17 +1160,19 @@ extern "C" int kpad_split_on_orient(int64_t new_cols, int64_t mode_idx,
     }
 
     const std::string new_orient = (new_cols == 6) ? "land" : "port";
+    const int target_cols = (new_orient == "land") ? 6 : static_cast<int>(new_cols);
+    const int target_rows = (new_orient == "land") ? 5 : 6;
 
     // Case A: first run ever for this mode.
     if (active_orient.empty()) {
         prune_trailing_empty_screens(&live_screens, live_items);
-        if (!save_sidecar_layout(sq, sidecar.db, mode, new_orient, live_screens, live_items,
-                                 &new_orient, now_ms)) {
+        if (!save_sidecar_layout(sq, sidecar.db, mode, new_orient, target_cols, target_rows,
+                                 live_screens, live_items, &new_orient, now_ms)) {
             return 0;
         }
         g_last_cols = new_cols;
-        slog("split: baseline initialized mode=%s orient=%s screens=%zu items=%zu", mode.c_str(),
-             new_orient.c_str(), live_screens.size(), live_items.size());
+        slog("split: baseline initialized mode=%s orient=%s cols=%d screens=%zu items=%zu",
+             mode.c_str(), new_orient.c_str(), target_cols, live_screens.size(), live_items.size());
         return 0;
     }
 
@@ -1126,23 +1181,33 @@ extern "C" int kpad_split_on_orient(int64_t new_cols, int64_t mode_idx,
         std::vector<ScreenRow> saved_screens;
         std::vector<SavedItem> saved_items;
         read_sidecar_layout(sq, sidecar.db, mode, new_orient, &saved_screens, &saved_items);
+        int saved_cols = (new_orient == "land") ? 6 : 4;
+        int saved_rows = (new_orient == "land") ? 5 : 6;
+        read_sidecar_meta(sq, sidecar.db, mode, new_orient, &saved_cols, &saved_rows);
+
         const int64_t live_max_x = max_col_extent(live_items);
         const int64_t saved_max_x = max_saved_col_extent(saved_items);
+        const bool grid_changed =
+            (new_orient == "port" && !saved_items.empty() && saved_cols != target_cols);
         const bool corrupted =
             !saved_items.empty() &&
-            ((new_orient == "port" && live_max_x > 4) ||
-             (new_orient == "land" && live_max_x <= 4 && saved_max_x > 4));
-        if (corrupted) {
-            const int target_cols = (new_orient == "land") ? 6 : 4;
-            const int target_rows = (new_orient == "land") ? 5 : 6;
+            ((new_orient == "port" && live_max_x > target_cols) ||
+             (new_orient == "land" && live_max_x <= 5 && saved_max_x > 5));
+        if (grid_changed || corrupted) {
+            if (grid_changed) {
+                slog("split: repacking %s on cold-start for grid change %d->%d",
+                     new_orient.c_str(), saved_cols, target_cols);
+                saved_screens.clear();
+                saved_items.clear();
+            }
             std::vector<ScreenRow> target_screens;
             std::vector<ItemRow> target_items;
             size_t overflow_cnt = 0;
             build_target_layout(target_cols, target_rows, live_items, saved_screens, saved_items,
                                 &target_screens, &target_items, &overflow_cnt);
             if (write_active_layout(sq, active.db, target_screens, target_items)) {
-                save_sidecar_layout(sq, sidecar.db, mode, new_orient, target_screens, target_items,
-                                    &new_orient, now_ms);
+                save_sidecar_layout(sq, sidecar.db, mode, new_orient, target_cols, target_rows,
+                                    target_screens, target_items, &new_orient, now_ms);
                 g_last_plan.screen_count = 0;
                 g_last_plan.item_count = 0;
                 g_last_plan.new_cols = new_cols;
@@ -1162,20 +1227,20 @@ extern "C" int kpad_split_on_orient(int64_t new_cols, int64_t mode_idx,
                 }
                 g_last_cols = new_cols;
                 g_last_reload_ms = now_ms;
-                slog("split: cold-start self-healed mode=%s orient=%s live_maxx=%lld "
+                slog("split: cold-start %s mode=%s orient=%s live_maxx=%lld "
                      "saved_maxx=%lld screens=%zu items=%zu",
-                     mode.c_str(), new_orient.c_str(), static_cast<long long>(live_max_x),
-                     static_cast<long long>(saved_max_x), target_screens.size(),
-                     target_items.size());
+                     grid_changed ? "repacked" : "self-healed", mode.c_str(), new_orient.c_str(),
+                     static_cast<long long>(live_max_x), static_cast<long long>(saved_max_x),
+                     target_screens.size(), target_items.size());
                 return 1;
             }
         }
         prune_trailing_empty_screens(&live_screens, live_items);
-        save_sidecar_layout(sq, sidecar.db, mode, new_orient, live_screens, live_items, nullptr,
-                            now_ms);
+        save_sidecar_layout(sq, sidecar.db, mode, new_orient, target_cols, target_rows,
+                            live_screens, live_items, nullptr, now_ms);
         g_last_cols = new_cols;
-        slog("split: cold-start aligned mode=%s orient=%s screens=%zu items=%zu", mode.c_str(),
-             new_orient.c_str(), live_screens.size(), live_items.size());
+        slog("split: cold-start aligned mode=%s orient=%s cols=%d screens=%zu items=%zu",
+             mode.c_str(), new_orient.c_str(), target_cols, live_screens.size(), live_items.size());
         return 0;
     }
 
@@ -1191,6 +1256,9 @@ extern "C" int kpad_split_on_orient(int64_t new_cols, int64_t mode_idx,
     clock_gettime(CLOCK_MONOTONIC, &t0);
 
     const std::string old_orient = active_orient;
+    int old_cols = (old_orient == "land") ? 6 : 4;
+    int old_rows = (old_orient == "land") ? 5 : 6;
+    read_sidecar_meta(sq, sidecar.db, mode, old_orient, &old_cols, &old_rows);
     prune_trailing_empty_screens(&live_screens, live_items);
 
     bool protect_old_sidecar = false;
@@ -1199,8 +1267,8 @@ extern "C" int kpad_split_on_orient(int64_t new_cols, int64_t mode_idx,
         std::vector<SavedItem> saved_old_items;
         read_sidecar_layout(sq, sidecar.db, mode, old_orient, &saved_old_screens, &saved_old_items);
         if (!saved_old_items.empty() &&
-            ((old_orient == "land" && max_col_extent(live_items) <= 4 &&
-              max_saved_col_extent(saved_old_items) > 4) ||
+            ((old_orient == "land" && max_col_extent(live_items) <= 5 &&
+              max_saved_col_extent(saved_old_items) > 5) ||
              (old_orient == "port" && max_row_extent(live_items) <= 5 &&
               max_saved_row_extent(saved_old_items) > 5))) {
             protect_old_sidecar = true;
@@ -1208,8 +1276,8 @@ extern "C" int kpad_split_on_orient(int64_t new_cols, int64_t mode_idx,
         }
     }
     if (!protect_old_sidecar &&
-        !save_sidecar_layout(sq, sidecar.db, mode, old_orient, live_screens, live_items, nullptr,
-                             now_ms)) {
+        !save_sidecar_layout(sq, sidecar.db, mode, old_orient, old_cols, old_rows,
+                             live_screens, live_items, nullptr, now_ms)) {
         return 0;
     }
 
@@ -1218,9 +1286,16 @@ extern "C" int kpad_split_on_orient(int64_t new_cols, int64_t mode_idx,
     if (!read_sidecar_layout(sq, sidecar.db, mode, new_orient, &saved_screens, &saved_items)) {
         return 0;
     }
+    int saved_cols = (new_orient == "land") ? 6 : 4;
+    int saved_rows = (new_orient == "land") ? 5 : 6;
+    read_sidecar_meta(sq, sidecar.db, mode, new_orient, &saved_cols, &saved_rows);
+    if (new_orient == "port" && !saved_items.empty() && saved_cols != target_cols) {
+        slog("split: repacking %s for grid change %d->%d", new_orient.c_str(), saved_cols,
+             target_cols);
+        saved_screens.clear();
+        saved_items.clear();
+    }
 
-    const int target_cols = (new_orient == "land") ? 6 : 4;
-    const int target_rows = (new_orient == "land") ? 5 : 6;
     std::vector<ScreenRow> target_screens;
     std::vector<ItemRow> target_items;
     size_t overflow_cnt = 0;
@@ -1232,8 +1307,8 @@ extern "C" int kpad_split_on_orient(int64_t new_cols, int64_t mode_idx,
         return 0;
     }
 
-    if (!save_sidecar_layout(sq, sidecar.db, mode, new_orient, target_screens, target_items,
-                             &new_orient, now_ms)) {
+    if (!save_sidecar_layout(sq, sidecar.db, mode, new_orient, target_cols, target_rows,
+                             target_screens, target_items, &new_orient, now_ms)) {
         slog("split: sidecar update failed after active DB swap");
     }
 
@@ -1269,10 +1344,10 @@ extern "C" int kpad_split_on_orient(int64_t new_cols, int64_t mode_idx,
 }
 
 extern "C" void kpad_split_pre_load(int64_t new_cols, int64_t mode_idx) {
-    if (g_last_cols != 0 || (new_cols != 4 && new_cols != 6)) return;
+    if (g_last_cols != 0 || (new_cols != 4 && new_cols != 5 && new_cols != 6)) return;
     if (kpad_split_on_orient(new_cols, mode_idx, nullptr) == 1) {
         g_last_reload_ms = 0;
-        kpad_split_sync_pref_xml(mode_idx, new_cols == 4);
+        kpad_split_sync_pref_xml(mode_idx, new_cols != 6);
         slog("split: pre-load aligned DB before loadData (cols=%lld mode=%lld)",
              static_cast<long long>(new_cols), static_cast<long long>(mode_idx));
     }

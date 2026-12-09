@@ -13,6 +13,7 @@ struct ResolvedProfile {
     uint32_t build_children_va;
     uint32_t indspace_va;
     uint32_t pad_rows_va;
+    uint32_t pad_port_cols_va;
     uint32_t phone_cols_va;
     uint32_t orient_reflow_va;
     uint32_t snap_va;
@@ -39,6 +40,12 @@ struct ResolvedProfile {
     uint32_t dock_iconh_va;
     uint32_t calc_hmargin_va;
     uint32_t calc_minh_va;
+
+    // Indicator & Dock alignment targets (v1.6.0)
+    uint32_t hidearrow_va;
+    uint32_t dock_radius_va;
+    uint32_t screen_mb_va;
+    uint32_t dot_size_va[2];
 
     // Orientation DB preference sync targets (GridController)
     uint32_t get_db_orient_key_va;

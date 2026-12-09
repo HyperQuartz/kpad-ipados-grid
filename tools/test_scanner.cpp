@@ -80,6 +80,7 @@ int main(int argc, char **argv) {
         uint32_t ws_gen, ws_add, ws_reord, ws_bind, rx_add, rx_ref, cell_occ, proc_reb;
         uint32_t get_key, save_db, w500_off, w600_off, misans_off;
         int32_t label_sites;
+        uint32_t hidearrow, dock_radius, screen_mb, dot0, dot1;
     };
 
     const Target targets[] = {
@@ -91,6 +92,7 @@ int main(int argc, char **argv) {
             0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
             0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
             0u, 0u, 0x23708u, 0x23710u, 0x7fb58u, 13,
+            0x113290cu, 0x9e6bdcu, 0x8f1824u, 0x112ef14u, 0x112f340u,
         },
         {
             "8.01.03.308",
@@ -100,15 +102,17 @@ int main(int argc, char **argv) {
             0xa7b38cu, 0x1a0e3dcu, 0x1a0ebb4u, 0x2680u, 0x2688u, 0x2898u, 0x2a98u, 0x3490u,
             0x94a200u, 0x949834u, 0x953644u, 0x947f1cu, 0xba90d0u, 0x8d89fcu, 0x9dc52cu, 0xad4c64u,
             0xa7c010u, 0x1a72124u, 0x192c8u, 0x192d0u, 0x84618u, 13,
+            0x1091630u, 0xa88d84u, 0x919dd4u, 0x1255b84u, 0x1255fa8u,
         },
         {
             "8.01.03.311",
-            resolve_path("311_libapp.so", "C:/Users/17603/.gemini/antigravity/brain/448a10ec-1338-460f-86c4-657270d000a3/scratch/311/libapp.so"),
+            resolve_path("311_libapp.so", "d:/Harness/kpad-ipados-grid/re/home/libs/lib/arm64-v8a/libapp.so"),
             0x15d0180u, 0x15de1b4u, 0x1caa26cu, 0x1cab974u, 0xa7bad0u, 0xdd13d0u,
             0x9da2dcu, 0x14f6e0cu, 0xaebee8u, 0xaf9ae4u, 0xa88f44u, 0xa88c40u, 0xa88cd4u,
             0xa7b330u, 0x1a0cdc0u, 0x1a0d598u, 0x2680u, 0x2688u, 0x2898u, 0x2a98u, 0x3490u,
             0x94a1f8u, 0x94982cu, 0x953638u, 0x947f14u, 0xba8c08u, 0x8d89fcu, 0x9dc51cu, 0xad4becu,
             0xa7bfb4u, 0x1a70b0cu, 0x192c8u, 0x192d0u, 0x84568u, 13,
+            0x1090510u, 0xa88d28u, 0x919dccu, 0x1254b00u, 0x1254f24u,
         },
     };
 
@@ -126,6 +130,7 @@ int main(int argc, char **argv) {
         EXPECT_EQ("build_children_va", rp.build_children_va, t.build_children);
         EXPECT_EQ("indspace_va", rp.indspace_va, t.indspace);
         EXPECT_EQ("pad_rows_va", rp.pad_rows_va, t.pad_rows);
+        EXPECT_EQ("pad_port_cols_va", rp.pad_port_cols_va, t.pad_rows - 0x08u);
         EXPECT_EQ("phone_cols_va", rp.phone_cols_va, t.phone_cols);
         EXPECT_EQ("orient_reflow_va", rp.orient_reflow_va, t.orient_reflow);
         EXPECT_EQ("snap_va", rp.snap_va, t.snap);
@@ -140,6 +145,11 @@ int main(int argc, char **argv) {
         EXPECT_EQ("w600_pool_off", rp.w600_pool_off, t.w600_off);
         EXPECT_EQ("misans_pool_off", rp.misans_pool_off, t.misans_off);
         EXPECT_EQ("label_site_count", rp.label_site_count, t.label_sites);
+        EXPECT_EQ("hidearrow_va", rp.hidearrow_va, t.hidearrow);
+        EXPECT_EQ("dock_radius_va", rp.dock_radius_va, t.dock_radius);
+        EXPECT_EQ("screen_mb_va", rp.screen_mb_va, t.screen_mb);
+        EXPECT_EQ("dot_size_va[0]", rp.dot_size_va[0], t.dot0);
+        EXPECT_EQ("dot_size_va[1]", rp.dot_size_va[1], t.dot1);
         if (t.on_mode_change) {
             EXPECT_EQ("check_orient_epi", rp.check_orient_epilogue_va, t.check_orient_epi);
             EXPECT_EQ("on_mode_change_va", rp.on_mode_change_va, t.on_mode_change);

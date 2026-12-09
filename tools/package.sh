@@ -42,7 +42,10 @@ with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
             raise SystemExit(f"missing required file: {src}")
         info = zipfile.ZipInfo.from_file(src, rel)
         info.external_attr = (mode & 0o7777) << 16
-        zf.writestr(info, src.read_bytes())
+        data = src.read_bytes()
+        if rel.endswith(".sh"):
+            data = data.replace(b"\r\n", b"\n")
+        zf.writestr(info, data)
 
 h = hashlib.sha256(out.read_bytes()).hexdigest()
 print(f"packaged: {out} (module version {version}, size={out.stat().st_size}, sha256={h})")

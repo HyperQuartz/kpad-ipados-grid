@@ -5,7 +5,7 @@ set -euo pipefail
 REPO="MakeHyperLikeIos/kpad-ipados-grid"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PROP_VER="$(sed -n 's/^version=//p' "$ROOT/module/module.prop" 2>/dev/null | head -n 1 || true)"
-TAG="${KPAD_TAG:-${PROP_VER:-v1.4.0}}"
+TAG="${KPAD_TAG:-${PROP_VER:-v1.7.0}}"
 NO_REBOOT=0
 
 for arg in "$@"; do
