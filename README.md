@@ -6,7 +6,7 @@
 
 不换第三方桌面，完整保留 HyperOS 系统手势与最近任务，将原生桌面改造为 iPadOS 风格的 **横屏 6×5** 与 **竖屏 5×6**（纯图标居中收拢，支持 `pcols=4` 回退 `4×6`）网格。
 
-![Version](https://img.shields.io/badge/version-v1.7.0-blue)
+![Version](https://img.shields.io/badge/version-v2.0.0-blue)
 ![Platform](https://img.shields.io/badge/HyperOS-4%20(Android%2016)-orange)
 ![Arch](https://img.shields.io/badge/arch-arm64--v8a-green)
 ![Root](https://img.shields.io/badge/Root-SukiSU%20%2F%20KernelSU%20%2B%20Zygisk-lightgrey)
@@ -82,16 +82,16 @@
 
 ## 📦 安装使用
 
-前往 [Releases (v1.7.0)](https://github.com/MakeHyperLikeIos/kpad-ipados-grid/releases/tag/v1.7.0) 下载 `kpad-ipados-grid-v1.7.0.zip` 与 `install.sh`：
+前往 [Releases (v2.0.0)](https://github.com/MakeHyperLikeIos/kpad-ipados-grid/releases/tag/v2.0.0) 下载 `kpad-ipados-grid-v2.0.0.zip` 与 `install.sh`：
 
 - **方式一：电脑端一键刷入**（需连接 `adb` 且已授权 Root）
   ```bash
   bash install.sh
   ```
 - **方式二：手机端直接刷入**
-  在 SukiSU / KernelSU 管理器中直接安装 `kpad-ipados-grid-v1.7.0.zip` 并重启，或命令行执行：
+  在 SukiSU / KernelSU 管理器中直接安装 `kpad-ipados-grid-v2.0.0.zip` 并重启，或命令行执行：
   ```sh
-  /data/adb/ksud module install /sdcard/Download/kpad-ipados-grid-v1.7.0.zip
+  /data/adb/ksud module install /sdcard/Download/kpad-ipados-grid-v2.0.0.zip
   reboot
   ```
 
@@ -125,6 +125,20 @@
 
 ---
 
+## 🧩 MakeHyperLikeIos 全家桶联动生态
+
+本系列共 5 个原生模块专为 **REDMI K Pad 2（HyperOS 4 / Android 16）** 协同设计，互不冲突；可前往组织主页 [MakeHyperLikeIos/.github](https://github.com/MakeHyperLikeIos/.github) 使用 `install-all.sh` 一键联装：
+
+| 模块 | 版本 | 负责范围与联动说明 |
+|---|---|---|
+| **[kpad-ipados-grid](https://github.com/MakeHyperLikeIos/kpad-ipados-grid)** | `v2.0.0` | **（当前仓库）** 横屏 `6×5` 居中收拢、竖屏 `5×6`、Dock 高度/间距/同心圆角、抽屉箭头隐藏、标签 `12 dp / w600` |
+| [kpad-ios-glass](https://github.com/MakeHyperLikeIos/kpad-ios-glass) | `v2.0.0` | iPadOS 26 Liquid Glass 原生着色器（锁屏/控制中心/通知中心 HWUI + 桌面 Dock/文件夹 HyOS Vulkan，与 `grid` 共注 `com.miui.home`） |
+| [kpad-ios-fonts](https://github.com/MakeHyperLikeIos/kpad-ios-fonts) | `v2.0.0` | SF Pro Text VF + 苹方 SC 全 7 档字重（为 `grid` 桌面标签与 `statusbar` 时间提供 `Semibold 600` 字体源） |
+| [kpad-ios-statusbar](https://github.com/MakeHyperLikeIos/kpad-ios-statusbar) | `v2.0.0` | iOS 圆角胶囊电池 + 115 个同轴 SF Symbols 状态栏图标 + `Semibold 600` 时钟/日期 |
+| [kpad-wallpaper-crop](https://github.com/MakeHyperLikeIos/kpad-wallpaper-crop) | `v2.0.0` | 竖屏 `1880×3008` 原生分辨率壁纸、横竖屏独立焦点/缩放与 `12 ms` 旋转零跳变（配合 `grid` 96 µs 布局热切） |
+
+---
+
 ## 📂 目录结构与文档
 
 ```text
@@ -147,7 +161,7 @@ baseline.md          原厂横竖屏像素与毫米级测量基线
 ```bash
 export ANDROID_NDK_HOME=/path/to/android-ndk
 bash tools/build.sh      # 编译并 strip libkpad_hyos.so
-bash tools/package.sh    # 生成 dist/kpad-ipados-grid-v1.7.0.zip
+bash tools/package.sh    # 生成 dist/kpad-ipados-grid-v2.0.0.zip
 ```
 
 ---

@@ -1,6 +1,6 @@
 id=kpad_ipados_grid
 name=KPad iPadOS Grid
-version=v1.7.0
-versionCode=170
+version=v2.0.0
+versionCode=200
 author=local
 description=HyperOS 4 (Flutter/Rust) 桌面的 iPadOS 化：横屏 6×5 居中收拢（cellw 131 / cellpad 131.27 / cellh 94 / cellshift +8.5 / iconsize 60.7 / icontop 16.65 / Dock 高 87、图标 58、图标间距 0.281× 对齐 iPadOS、圆角 22dp（叠加垂直留白实得 36.5dp / 42% 同心胶囊对齐 iPadOS 26） / 底部 18dp 独立悬空，禁用 6×5 旋转重排）、竖屏默认 5×6 对齐 iPad mini 纯图标布局（cellw 96 / cellpad 87.67 / cellh 130 / iconsize 58.5 / icontop 35.75 / toppad 84 / indicator 44 / pdockicon 58.5 / Dock 高 88、最小高 64、底部 16dp，支持 debug.kpad.pcols=4 回退 4×6）；隐藏抽屉模式上箭头并保持上滑开抽屉、圆点尺寸 6dp 居中对齐 iPadOS。支持免维护跨版本自动扫描与缓存、全 13 处标签字重 w600/MiSans、旋转状态双向同步与冷启动自愈。
