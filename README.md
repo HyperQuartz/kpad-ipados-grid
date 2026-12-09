@@ -127,7 +127,7 @@
 
 ## 🧩 MakeHyperLikeIos 全家桶联动生态
 
-本系列共 5 个原生模块专为 **REDMI K Pad 2（HyperOS 4 / Android 16）** 协同设计，互不冲突；可前往组织主页 [MakeHyperLikeIos/.github](https://github.com/MakeHyperLikeIos/.github) 使用 `install-all.sh` 一键联装：
+本系列共 5 个原生模块专为 **REDMI K Pad 2（HyperOS 4 / Android 16）** 协同设计，互不冲突，可按需搭配使用：
 
 | 模块 | 版本 | 负责范围与联动说明 |
 |---|---|---|
