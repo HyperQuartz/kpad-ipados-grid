@@ -66,6 +66,29 @@ struct ResolvedProfile {
     // libapp_launcher.so targets
     uint32_t launcher_check_db_orient_va;
     uint32_t launcher_check_db_orient_call_va;
+
+    // Cached dock & app-library scan sites (v2.4.0 / cache v8)
+    uint8_t dock_extras_scanned;
+    uint8_t dockh_scale_count;
+    uint8_t dockgap_count;
+    uint8_t dockicon_count;
+    uint32_t dockh_scale_vas[16];
+    uint32_t dockgap_vas[32];
+    uint32_t dockicon_vas[96];
+    uint8_t dockicon_is_d1[96];
+    uint32_t dock_recent_va;
+    uint32_t cit_beq_va;
+    uint32_t static_lsm_off;
+    uint32_t static_state_normal_off;
+    uint32_t static_state_allapps_off;
+    uint32_t aa_factory_va;
+    uint32_t home_factory_va;
+    uint32_t home_call_va;
+    uint32_t rg_tbnz_va;
+    uint32_t asm_tbnz_va;
+    uint32_t goto_state_va;
+    uint32_t tap_isreg_call_va;
+    uint32_t tap_skip_va;
 };
 
 // Scans an executable segment of libapp.so (starting at text_base_va) and fills `out`.

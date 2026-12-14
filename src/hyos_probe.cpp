@@ -98,156 +98,7 @@ void open_log_fd() {
     flog("===== launcher pid=%d =====\n", getpid());
 }
 
-// ---------------------------------------------------------------------------
-// HyperCeiler engine loader (required for folder icon sizing).
-// ---------------------------------------------------------------------------
-struct HcApiEntries {
-    uint32_t version;
-    int (*hook_func)(void *, void *, void **);
-    int (*unhook_func)(void *);
-};
-using HcNativeInit = void *(*)(const HcApiEntries *);
-using HcOnLibraryLoaded = void (*)(const char *, void *);
-
 ZygiskNextAPI g_api{};
-HcOnLibraryLoaded g_engine_on_lib_loaded = nullptr;
-bool g_engine_loaded = false;
-
-int hc_hook(void *target, void *replacement, void **backup) {
-    if (!g_api.inlineHook) return 1;
-    return g_api.inlineHook(target, replacement, backup) == ZN_SUCCESS ? 0 : 1;
-}
-
-int hc_unhook(void *target) {
-    if (!g_api.inlineUnhook) return 1;
-    return g_api.inlineUnhook(target) == ZN_SUCCESS ? 0 : 1;
-}
-
-bool find_staged_engine(char *out, size_t out_size) {
-    char prop[PROP_VALUE_MAX] = {};
-    __system_property_get("debug.kpad.hc.engine_path", prop);
-
-    char file_path[1024] = {};
-    if (FILE *fp = fopen("/data/local/tmp/kpad_hc_engine_path", "re")) {
-        if (fgets(file_path, sizeof(file_path), fp)) {
-            file_path[strcspn(file_path, "\r\n")] = '\0';
-        }
-        fclose(fp);
-    }
-    const char *candidates[] = {prop, file_path, KPAD_DEFAULT_ENGINE_PATH};
-    for (const char *cand : candidates) {
-        if (!cand[0]) continue;
-        struct stat st;
-        if (stat(cand, &st) == 0 && st.st_size > 1000000) {
-            snprintf(out, out_size, "%s", cand);
-            return true;
-        }
-    }
-
-    if (FILE *mf = fopen("/proc/self/maps", "re")) {
-        char line[512];
-        bool mapped_hit = false;
-        while (!mapped_hit && fgets(line, sizeof(line), mf)) {
-            char *p = strstr(line, "/data/app/");
-            if (!p || !strstr(p, "/com.miui.home-")) continue;
-            char *apk = strstr(p, "/base.apk");
-            if (!apk) continue;
-            const size_t prefix_len = static_cast<size_t>(apk - p);
-            char candidate[1024];
-            if (prefix_len + 40 < sizeof(candidate)) {
-                memcpy(candidate, p, prefix_len);
-                snprintf(candidate + prefix_len, sizeof(candidate) - prefix_len,
-                         "/lib/arm64/libHyperCeilerNative.so");
-                struct stat st;
-                if (stat(candidate, &st) == 0 && st.st_size > 1000000) {
-                    snprintf(out, out_size, "%s", candidate);
-                    mapped_hit = true;
-                }
-            }
-        }
-        fclose(mf);
-        if (mapped_hit) return true;
-    }
-
-    DIR *top = opendir("/data/app");
-    if (!top) return false;
-    bool found = false;
-    struct dirent *e1;
-    while (!found && (e1 = readdir(top))) {
-        if (e1->d_name[0] == '.') continue;
-        char mid[512];
-        snprintf(mid, sizeof(mid), "/data/app/%s", e1->d_name);
-        DIR *second = opendir(mid);
-        if (!second) continue;
-        struct dirent *e2;
-        while (!found && (e2 = readdir(second))) {
-            if (strncmp(e2->d_name, "com.miui.home", 13) != 0) continue;
-            char candidate[1024];
-            snprintf(candidate, sizeof(candidate), "%s/%s/lib/arm64/libHyperCeilerNative.so",
-                     mid, e2->d_name);
-            struct stat st;
-            if (stat(candidate, &st) == 0 && st.st_size > 1000000) {
-                snprintf(out, out_size, "%s", candidate);
-                found = true;
-            }
-        }
-        closedir(second);
-    }
-    closedir(top);
-    return found;
-}
-
-bool load_hyperceiler() {
-    char staged[1024];
-    if (!find_staged_engine(staged, sizeof(staged))) staged[0] = '\0';
-    const char *paths[] = {
-        staged,
-        "libHyperCeilerNative.so",
-        "/data/local/tmp/libHyperCeilerNative.so",
-    };
-    void *lib = nullptr;
-    for (const char *path : paths) {
-        if (!path[0]) continue;
-        dlerror();
-        lib = dlopen(path, RTLD_NOW | RTLD_GLOBAL);
-        if (lib) {
-            logf("hyperceiler dlopen ok: %s", path);
-            break;
-        }
-    }
-    if (!lib) {
-        logf("hyperceiler dlopen failed");
-        return false;
-    }
-
-    auto init = reinterpret_cast<HcNativeInit>(dlsym(lib, "native_init"));
-    if (!init) {
-        logf("hyperceiler native_init missing");
-        return false;
-    }
-
-    if (access("/data/local/tmp/kpad_skip_init", F_OK) == 0 ||
-        access("/data/adb/modules/kpad_ipados_grid/skip_init", F_OK) == 0) {
-        logf("engine dlopen ok, native_init skipped (skip_init flag)");
-        g_engine_loaded = true;
-        return true;
-    }
-
-    HcApiEntries entries{34, hc_hook, hc_unhook};
-    void *callback = init(&entries);
-    if (!callback) {
-        logf("hyperceiler native_init returned null");
-        return false;
-    }
-    g_engine_on_lib_loaded = reinterpret_cast<HcOnLibraryLoaded>(callback);
-    g_engine_loaded = true;
-    return true;
-}
-
-void notify_engine_libapp_loaded() {
-    if (!g_engine_on_lib_loaded) return;
-    g_engine_on_lib_loaded("libapp.so", nullptr);
-}
 
 // ---------------------------------------------------------------------------
 // Page-clone patching & Dart AOT trampoline helpers.
@@ -414,10 +265,12 @@ __attribute__((visibility("hidden"))) int g_p_indh_en = 0;
 __attribute__((visibility("hidden"))) uint64_t g_p_indh_bits = 0;
 __attribute__((visibility("hidden"))) int g_p_dockh_splice_en = 0;
 __attribute__((visibility("hidden"))) uintptr_t g_p_dockh_resume = 0;
+__attribute__((visibility("hidden"))) uint32_t g_p_dockh_pool_off = 0;
 __attribute__((visibility("hidden"))) unsigned long long g_p_dockh_hits = 0;
 __attribute__((visibility("hidden"))) int g_p_dock_hmargin_en = 0;
 __attribute__((visibility("hidden"))) uint64_t g_p_dock_hmargin_bits = 0;
 __attribute__((visibility("hidden"))) uintptr_t g_calc_hmargin_resume = 0;
+__attribute__((visibility("hidden"))) uint32_t g_calc_hmargin_pool_off = 0;
 __attribute__((visibility("hidden"))) unsigned long long g_p_dock_hmargin_hits = 0;
 __attribute__((visibility("hidden"))) int g_calc_is_port = 0;
 __attribute__((visibility("hidden"))) uint64_t g_port_minw_bits = 0x4079000000000000ULL; // 400.0
@@ -433,6 +286,32 @@ __attribute__((visibility("hidden"))) int g_p_dockicon_en = 0;
 __attribute__((visibility("hidden"))) uint64_t g_p_dockicon_bits = 0;
 __attribute__((visibility("hidden"))) unsigned long long g_dockicon_sites = 0;
 __attribute__((visibility("hidden"))) unsigned long long g_dockicon_hits = 0;
+__attribute__((visibility("hidden"))) int g_dockgap_en = 1;
+__attribute__((visibility("hidden"))) uint64_t g_dockgap_bits = 0;
+__attribute__((visibility("hidden"))) int g_pdockgap_en = 1;
+__attribute__((visibility("hidden"))) uint64_t g_pdockgap_bits = 0;
+__attribute__((visibility("hidden"))) uint64_t g_dockgap_stock_bits = 0x3fd6822c0a3d70a4ULL;
+__attribute__((visibility("hidden"))) unsigned long long g_dockgap_patches = 0;
+__attribute__((visibility("hidden"))) unsigned long long g_dockgap_hits = 0;
+__attribute__((visibility("hidden"))) int g_dockrecent_val = 2;
+__attribute__((visibility("hidden"))) int g_pdockrecent_val = 1;
+__attribute__((visibility("hidden"))) unsigned long long g_dockrecent_patches = 0;
+__attribute__((visibility("hidden"))) unsigned long long g_dockrecent_hits = 0;
+__attribute__((visibility("hidden"))) int g_dockallapps_en = 1;
+__attribute__((visibility("hidden"))) int g_nodrawerswipe_en = 1;
+int g_norelay_en = 1;
+unsigned long long g_norelay_patches = 0;
+__attribute__((visibility("hidden"))) uintptr_t g_allapps_factory_addr = 0;
+__attribute__((visibility("hidden"))) uintptr_t g_home_factory_addr = 0;
+__attribute__((visibility("hidden"))) uintptr_t g_goto_state_addr = 0;
+__attribute__((visibility("hidden"))) uintptr_t g_is_registered_addr = 0;
+__attribute__((visibility("hidden"))) uint32_t g_static_lsm_off = 0;
+__attribute__((visibility("hidden"))) uint32_t g_static_state_normal_off = 0;
+__attribute__((visibility("hidden"))) uint32_t g_static_state_allapps_off = 0;
+__attribute__((visibility("hidden"))) unsigned long long g_dockallapps_patches = 0;
+__attribute__((visibility("hidden"))) unsigned long long g_dockallapps_hits = 0;
+__attribute__((visibility("hidden"))) unsigned long long g_allapps_tap_hits = 0;
+__attribute__((visibility("hidden"))) unsigned long long g_nodrawerswipe_patches = 0;
 __attribute__((visibility("hidden"))) unsigned long long g_cfg_patches = 0;
 
 // 80.0 dp: admits both stock 6x5 (~100.03 dp), 6x4 (~125.04 dp), and 4x6 (~125.04 dp),
@@ -543,6 +422,11 @@ __attribute__((visibility("hidden"))) void hc_load_data_entry();
 __attribute__((visibility("hidden"))) void hc_snap_entry();
 __attribute__((visibility("hidden"))) void hc_dock_d0_entry();
 __attribute__((visibility("hidden"))) void hc_dock_d1_entry();
+__attribute__((visibility("hidden"))) void hc_dockgap_entry();
+__attribute__((visibility("hidden"))) void hc_dockrecent_entry();
+__attribute__((visibility("hidden"))) void hc_right_icon_entry();
+__attribute__((visibility("hidden"))) void hc_allapps_tap_entry();
+__attribute__((visibility("hidden"))) void hc_allapps_gate_entry();
 __attribute__((visibility("hidden"))) void hc_toppad_entry();
 __attribute__((visibility("hidden"))) void hc_labelsz_h_entry();
 __attribute__((visibility("hidden"))) void hc_labelsz_c_entry();
@@ -1078,6 +962,233 @@ __asm__(
     "  add sp, sp, #48\n"
     "  ret\n"
 
+    // --- Dock gap paddingRatio trampoline (orientation-decoupled double in d1) ---
+    ".p2align 4\n"
+    ".global hc_dockgap_entry\n"
+    "hc_dockgap_entry:\n"
+    "  sub sp, sp, #32\n"
+    "  stp x9, x10, [sp, #0]\n"
+    "  mrs x9, nzcv\n"
+    "  str x9, [sp, #16]\n"
+    "  adrp x9, g_dockgap_stock_bits\n"
+    "  add x9, x9, :lo12:g_dockgap_stock_bits\n"
+    "  ldr d1, [x9]\n"
+    "  cmp x0, #0x10000\n"
+    "  b.lo 9f\n"
+    "  ldur x10, [x0, #0x1b]\n"
+    "  cmp x10, #6\n"
+    "  b.eq 6f\n"
+    "  cmp x10, #4\n"
+    "  b.eq 4f\n"
+    "  cmp x10, #5\n"
+    "  b.eq 4f\n"
+    "  b 9f\n"
+    "6:\n"
+    "  adrp x9, g_dockgap_en\n"
+    "  add x9, x9, :lo12:g_dockgap_en\n"
+    "  ldr w9, [x9]\n"
+    "  cbz w9, 9f\n"
+    "  adrp x9, g_dockgap_bits\n"
+    "  add x9, x9, :lo12:g_dockgap_bits\n"
+    "  ldr d1, [x9]\n"
+    "  b 8f\n"
+    "4:\n"
+    "  adrp x9, g_pdockgap_en\n"
+    "  add x9, x9, :lo12:g_pdockgap_en\n"
+    "  ldr w9, [x9]\n"
+    "  cbz w9, 9f\n"
+    "  adrp x9, g_pdockgap_bits\n"
+    "  add x9, x9, :lo12:g_pdockgap_bits\n"
+    "  ldr d1, [x9]\n"
+    "8:\n"
+    "  adrp x9, g_dockgap_hits\n"
+    "  add x9, x9, :lo12:g_dockgap_hits\n"
+    "  ldr x10, [x9]\n"
+    "  add x10, x10, #1\n"
+    "  str x10, [x9]\n"
+    "9:\n"
+    "  ldr x9, [sp, #16]\n"
+    "  msr nzcv, x9\n"
+    "  ldp x9, x10, [sp, #0]\n"
+    "  add sp, sp, #32\n"
+    "  ret\n"
+
+    // --- Dock recent apps maxCount trampoline (orientation-decoupled unboxed int64 in x3 & x5) ---
+    // Replaces `mov x3, x5` (convergence point of all maxCount paths) right before
+    // `stur x5, [x29, #-0xb0]; bl <truncate>` in Dock_HotSeatsRecentsProvider._fetchAndProcessRecommendItems.
+    // Preserves x0, x1, x2, x4, x9, x10, nzcv; updates x3 & x5; x16/x30 are dead before `bl`.
+    ".p2align 4\n"
+    ".global hc_dockrecent_entry\n"
+    "hc_dockrecent_entry:\n"
+    "  mov x3, x5\n"
+    "  sub sp, sp, #32\n"
+    "  stp x9, x10, [sp, #0]\n"
+    "  mrs x9, nzcv\n"
+    "  str x9, [sp, #16]\n"
+    "  cbz x5, 9f\n"
+    "  adrp x9, g_cur_is_portrait\n"
+    "  add x9, x9, :lo12:g_cur_is_portrait\n"
+    "  ldr w9, [x9]\n"
+    "  cbnz w9, 4f\n"
+    "  adrp x9, g_dockrecent_val\n"
+    "  add x9, x9, :lo12:g_dockrecent_val\n"
+    "  ldr w10, [x9]\n"
+    "  b 7f\n"
+    "4:\n"
+    "  adrp x9, g_pdockrecent_val\n"
+    "  add x9, x9, :lo12:g_pdockrecent_val\n"
+    "  ldr w10, [x9]\n"
+    "7:\n"
+    "  tbnz w10, #31, 9f\n"
+    "  mov x5, x10\n"
+    "  mov x3, x10\n"
+    "  adrp x9, g_dockrecent_hits\n"
+    "  add x9, x9, :lo12:g_dockrecent_hits\n"
+    "  ldr x10, [x9]\n"
+    "  add x10, x10, #1\n"
+    "  str x10, [x9]\n"
+    "9:\n"
+    "  ldr x9, [sp, #16]\n"
+    "  msr nzcv, x9\n"
+    "  ldp x9, x10, [sp, #0]\n"
+    "  add sp, sp, #32\n"
+    "  ret\n"
+
+    // --- Dock far-right App Library icon dispatcher (GC-safe tail-call) ---
+    // Installed at `bl createHomeIcon` inside right_group_build (x30 = genuine Dart return PC).
+    // When !isLaptopMode, tail-calls allapps_icon_factory; when isLaptopMode, tail-calls home_factory.
+    // Preserves x1 (startIndex+1 for home_factory), x15, x22, x26-x30.
+    ".p2align 4\n"
+    ".global hc_right_icon_entry\n"
+    "hc_right_icon_entry:\n"
+    "  adrp x9, g_static_state_mgr_off\n"
+    "  add x9, x9, :lo12:g_static_state_mgr_off\n"
+    "  ldr w9, [x9]\n"
+    "  cbz w9, 2f\n"
+    "  ldr x10, [x26, #0x78]\n"
+    "  cmp x10, #0x10000\n"
+    "  b.lo 2f\n"
+    "  ldr x10, [x10, x9]\n"
+    "  ldr x16, [x27, #0x40]\n"
+    "  cmp w10, w16\n"
+    "  b.eq 2f\n"
+    "  cmp w10, w22\n"
+    "  b.eq 2f\n"
+    "  ldur w10, [x10, #0x7b]\n"
+    "  add x10, x10, x28, lsl #32\n"
+    "  cmp w10, w22\n"
+    "  b.eq 2f\n"
+    "  ldur w10, [x10, #0x13]\n"
+    "  tbz w10, #4, 2f\n"
+    "  adrp x16, g_dockallapps_hits\n"
+    "  add x16, x16, :lo12:g_dockallapps_hits\n"
+    "  ldr x9, [x16]\n"
+    "  add x9, x9, #1\n"
+    "  str x9, [x16]\n"
+    "  adrp x16, g_allapps_factory_addr\n"
+    "  add x16, x16, :lo12:g_allapps_factory_addr\n"
+    "  ldr x16, [x16]\n"
+    "  br x16\n"
+    "2:\n"
+    "  adrp x16, g_home_factory_addr\n"
+    "  add x16, x16, :lo12:g_home_factory_addr\n"
+    "  ldr x16, [x16]\n"
+    "  br x16\n"
+
+    // --- Dock App Library tap handler (HotseatLaptopModeHelper.onAllAppsIconTap non-laptop branch) ---
+    // Unwinds onAllAppsIconTap's frame and tail-calls LauncherStateManager.goToState(lsm, target, true).
+    // Toggles between LauncherState.allApps and LauncherState.normal.
+    ".p2align 4\n"
+    ".global hc_allapps_tap_entry\n"
+    "hc_allapps_tap_entry:\n"
+    "  ldr x9, [x26, #0x78]\n"
+    "  cmp x9, #0x10000\n"
+    "  b.lo 9f\n"
+    "  ldr x16, [x27, #0x40]\n"
+    "  adrp x10, g_static_lsm_off\n"
+    "  add x10, x10, :lo12:g_static_lsm_off\n"
+    "  ldr w10, [x10]\n"
+    "  cbz w10, 9f\n"
+    "  ldr x1, [x9, x10]\n"
+    "  cmp w1, w16\n"
+    "  b.eq 9f\n"
+    "  cmp w1, w22\n"
+    "  b.eq 9f\n"
+    "  adrp x10, g_static_state_allapps_off\n"
+    "  add x10, x10, :lo12:g_static_state_allapps_off\n"
+    "  ldr w10, [x10]\n"
+    "  cbz w10, 9f\n"
+    "  ldr x2, [x9, x10]\n"
+    "  cmp w2, w16\n"
+    "  b.eq 9f\n"
+    "  cmp w2, w22\n"
+    "  b.eq 9f\n"
+    "  adrp x10, g_static_state_normal_off\n"
+    "  add x10, x10, :lo12:g_static_state_normal_off\n"
+    "  ldr w10, [x10]\n"
+    "  cbz w10, 9f\n"
+    "  ldr x3, [x9, x10]\n"
+    "  cmp w3, w16\n"
+    "  b.eq 9f\n"
+    "  cmp w3, w22\n"
+    "  b.eq 9f\n"
+    "  ldur w10, [x1, #0x57]\n"
+    "  cmp w10, w2\n"
+    "  b.ne 1f\n"
+    "  mov x2, x3\n"
+    "1:\n"
+    "  adrp x9, g_allapps_tap_hits\n"
+    "  add x9, x9, :lo12:g_allapps_tap_hits\n"
+    "  ldr x10, [x9]\n"
+    "  add x10, x10, #1\n"
+    "  str x10, [x9]\n"
+    "  add x3, x22, #0x20\n"
+    "  mov x15, x29\n"
+    "  ldp x29, x30, [x15], #0x10\n"
+    "  adrp x16, g_goto_state_addr\n"
+    "  add x16, x16, :lo12:g_goto_state_addr\n"
+    "  ldr x16, [x16]\n"
+    "  br x16\n"
+    "9:\n"
+    "  mov x0, x22\n"
+    "  mov x15, x29\n"
+    "  ldp x29, x30, [x15], #0x10\n"
+    "  ret\n"
+
+    // --- Gate onAllAppsIconTap's Get.isRegistered<LaptopAllAppsController>() ---
+    // Installed at `bl Get.isRegistered` (p[4] = tap_skip_va - 23*4).
+    // When !isLaptopMode, returns Dart false (x22 + 0x30) so `tbnz w0, #4` branches to hc_allapps_tap_entry.
+    // When isLaptopMode, tail-calls original Get.isRegistered with genuine Dart x30 intact.
+    ".p2align 4\n"
+    ".global hc_allapps_gate_entry\n"
+    "hc_allapps_gate_entry:\n"
+    "  adrp x9, g_static_state_mgr_off\n"
+    "  add x9, x9, :lo12:g_static_state_mgr_off\n"
+    "  ldr w9, [x9]\n"
+    "  cbz w9, 2f\n"
+    "  ldr x10, [x26, #0x78]\n"
+    "  cmp x10, #0x10000\n"
+    "  b.lo 2f\n"
+    "  ldr x10, [x10, x9]\n"
+    "  ldr x16, [x27, #0x40]\n"
+    "  cmp w10, w16\n"
+    "  b.eq 2f\n"
+    "  cmp w10, w22\n"
+    "  b.eq 2f\n"
+    "  ldur w10, [x10, #0x7b]\n"
+    "  add x10, x10, x28, lsl #32\n"
+    "  cmp w10, w22\n"
+    "  b.eq 2f\n"
+    "  ldur w10, [x10, #0x13]\n"
+    "  tbz w10, #4, 2f\n"
+    "  add x0, x22, #0x30\n"
+    "  ret\n"
+    "2:\n"
+    "  adrp x16, g_is_registered_addr\n"
+    "  add x16, x16, :lo12:g_is_registered_addr\n"
+    "  ldr x16, [x16]\n"
+    "  br x16\n"
+
     // --- Top padding splice (GridController._onActiveGridConfigChanged) ---
     ".p2align 4\n"
     ".global hc_toppad_entry\n"
@@ -1159,8 +1270,10 @@ __asm__(
     ".p2align 4\n"
     ".global hc_p_dockh_entry\n"
     "hc_p_dockh_entry:\n"
-    "  add x17, x27, #0x21, lsl #12\n"
-    "  ldr d2, [x17, #0x7f8]\n"
+    "  adrp x17, g_p_dockh_pool_off\n"
+    "  add x17, x17, :lo12:g_p_dockh_pool_off\n"
+    "  ldr w17, [x17]\n"
+    "  ldr d2, [x27, x17]\n"
     "  fmul d0, d1, d2\n"
     "  sub sp, sp, #48\n"
     "  stp x9, x10, [sp, #0]\n"
@@ -1252,8 +1365,10 @@ __asm__(
     ".p2align 4\n"
     ".global hc_calc_hmargin_entry\n"
     "hc_calc_hmargin_entry:\n"
-    "  add x17, x27, #0x1b, lsl #12\n"
-    "  ldr d2, [x17, #0x338]\n"
+    "  adrp x17, g_calc_hmargin_pool_off\n"
+    "  add x17, x17, :lo12:g_calc_hmargin_pool_off\n"
+    "  ldr w17, [x17]\n"
+    "  ldr d2, [x27, x17]\n"
     "  sub sp, sp, #48\n"
     "  stp x9, x10, [sp, #0]\n"
     "  mrs x9, nzcv\n"
@@ -1811,10 +1926,6 @@ uint64_t g_dockradius_bits = 0;
 unsigned long long g_dockradius_patches = 0;
 unsigned long long g_dockh_scale_patches = 0;
 
-int g_dockgap_en = 1;
-uint64_t g_dockgap_bits = 0;
-unsigned long long g_dockgap_patches = 0;
-
 int g_dotsize_en = 0;
 uint64_t g_dotsize_bits = 0;
 unsigned long long g_dotsize_patches = 0;
@@ -1888,7 +1999,7 @@ bool match_words(const uint32_t *actual, const uint32_t *expected, size_t count)
 }
 
 constexpr uint32_t kVaCacheMagic = 0x4B504144u; // "KPAD"
-constexpr uint32_t kVaCacheVersion = 6u;
+constexpr uint32_t kVaCacheVersion = 8u;
 
 struct VaCacheHeader {
     uint32_t magic;
@@ -2276,27 +2387,47 @@ void install_dockicon_patches(uintptr_t base, size_t min_exec_va, size_t max_exe
     }
 
     size_t patched = 0;
-    const size_t scan_lo = (min_exec_va > 0x800000u) ? min_exec_va : 0x800000u;
-    for (size_t va = scan_lo; va + 16u <= max_exec_va; va += 4u) {
-        const uint32_t w0 = *reinterpret_cast<const uint32_t *>(base + va);
-        if ((w0 & 0xFC000000u) != 0x94000000u) continue;
-        const int64_t rel_call = static_cast<int64_t>(static_cast<int32_t>(w0 << 6) >> 6) * 4;
-        if (static_cast<int64_t>(va) + rel_call != static_cast<int64_t>(dgc_va)) continue;
-        if (*reinterpret_cast<const uint32_t *>(base + va + 4) != 0xb846b001u ||
-            *reinterpret_cast<const uint32_t *>(base + va + 8) != 0x8b1c8021u) {
-            continue;
+    if (g_resolved.dock_extras_scanned) {
+        for (uint8_t i = 0; i < g_resolved.dockicon_count; ++i) {
+            const size_t va = g_resolved.dockicon_vas[i];
+            if (va < min_exec_va || va + 16u > max_exec_va) continue;
+            const uint32_t w3 = *reinterpret_cast<const uint32_t *>(base + va + 12);
+            if (*reinterpret_cast<const uint32_t *>(base + va + 4) != 0xb846b001u ||
+                *reinterpret_cast<const uint32_t *>(base + va + 8) != 0x8b1c8021u) {
+                continue;
+            }
+            if (w3 != 0xfc417020u && w3 != 0xfc417021u) continue;
+            const size_t dst = g_resolved.dockicon_is_d1[i] ? (tramp_va + 16u) : tramp_va;
+            const int64_t delta = (static_cast<int64_t>(dst) - static_cast<int64_t>(va + 12)) >> 2;
+            if (delta < -(1LL << 25) || delta >= (1LL << 25)) continue;
+            const uint32_t bl = 0x94000000u | (static_cast<uint32_t>(delta) & 0x03FFFFFFu);
+            if (clone_page_write(base + va + 12, &bl, sizeof(bl))) {
+                ++patched;
+            }
         }
-        const uint32_t w3 = *reinterpret_cast<const uint32_t *>(base + va + 12);
-        size_t dst = 0;
-        if (w3 == 0xfc417020u) dst = tramp_va;
-        else if (w3 == 0xfc417021u) dst = tramp_va + 16u;
-        else continue;
+    } else {
+        const size_t scan_lo = (min_exec_va > 0x800000u) ? min_exec_va : 0x800000u;
+        for (size_t va = scan_lo; va + 16u <= max_exec_va; va += 4u) {
+            const uint32_t w0 = *reinterpret_cast<const uint32_t *>(base + va);
+            if ((w0 & 0xFC000000u) != 0x94000000u) continue;
+            const int64_t rel_call = static_cast<int64_t>(static_cast<int32_t>(w0 << 6) >> 6) * 4;
+            if (static_cast<int64_t>(va) + rel_call != static_cast<int64_t>(dgc_va)) continue;
+            if (*reinterpret_cast<const uint32_t *>(base + va + 4) != 0xb846b001u ||
+                *reinterpret_cast<const uint32_t *>(base + va + 8) != 0x8b1c8021u) {
+                continue;
+            }
+            const uint32_t w3 = *reinterpret_cast<const uint32_t *>(base + va + 12);
+            size_t dst = 0;
+            if (w3 == 0xfc417020u) dst = tramp_va;
+            else if (w3 == 0xfc417021u) dst = tramp_va + 16u;
+            else continue;
 
-        const int64_t delta = (static_cast<int64_t>(dst) - static_cast<int64_t>(va + 12)) >> 2;
-        if (delta < -(1LL << 25) || delta >= (1LL << 25)) continue;
-        const uint32_t bl = 0x94000000u | (static_cast<uint32_t>(delta) & 0x03FFFFFFu);
-        if (clone_page_write(base + va + 12, &bl, sizeof(bl))) {
-            ++patched;
+            const int64_t delta = (static_cast<int64_t>(dst) - static_cast<int64_t>(va + 12)) >> 2;
+            if (delta < -(1LL << 25) || delta >= (1LL << 25)) continue;
+            const uint32_t bl = 0x94000000u | (static_cast<uint32_t>(delta) & 0x03FFFFFFu);
+            if (clone_page_write(base + va + 12, &bl, sizeof(bl))) {
+                ++patched;
+            }
         }
     }
     g_dockicon_sites += patched;
@@ -2328,6 +2459,41 @@ bool install_one_pdock(uintptr_t base, uint32_t va, const uint32_t words[4], voi
         return false;
     }
     logf("%s: splice installed site=%p", tag, site);
+    return true;
+}
+
+bool install_one_pdock_pool(uintptr_t base, uint32_t va, uint32_t w2, uint32_t w3, void *entry,
+                            uintptr_t *resume, uint32_t *pool_off_out, const char *tag) {
+    if (!va) return false;
+    if (*resume) return true;
+    if (va + 16 > g_max_exec_va) {
+        logf("%s: site %#x outside executable segment", tag, va);
+        return false;
+    }
+    uint32_t *site = reinterpret_cast<uint32_t *>(base + va);
+    if ((site[0] & 0xFFC003FFu) != 0x91400371u || // add x17, x27, #P, lsl #12
+        (site[1] & 0xFFC003FFu) != 0xfd400222u || // ldr d2, [x17, #O]
+        site[2] != w2 || site[3] != w3) {
+        logf("%s: image mismatch at %p (%#x %#x %#x %#x)", tag, site,
+             site[0], site[1], site[2], site[3]);
+        return false;
+    }
+    const uint32_t hi = (site[0] >> 10) & 0xFFFu;
+    const uint32_t lo = (site[1] >> 10) & 0xFFFu;
+    *pool_off_out = (hi << 12) + (lo << 3);
+    *resume = reinterpret_cast<uintptr_t>(site) + 16;
+    uint8_t patch[16] = {};
+    uint32_t *pw = reinterpret_cast<uint32_t *>(patch);
+    pw[0] = 0x58000050u;
+    pw[1] = 0xD61F0200u;
+    *reinterpret_cast<uint64_t *>(patch + 8) = reinterpret_cast<uint64_t>(entry);
+    if (!clone_page_write(reinterpret_cast<uintptr_t>(site), patch, sizeof(patch))) {
+        *resume = 0;
+        *pool_off_out = 0;
+        logf("%s: write failed at %p", tag, site);
+        return false;
+    }
+    logf("%s: splice installed site=%p pool=%#x", tag, site, *pool_off_out);
     return true;
 }
 
@@ -2365,19 +2531,39 @@ void install_dockheight_scale_patches(uintptr_t base, uintptr_t min_va, uintptr_
         }
     }
 
-    for (uintptr_t va = min_va + 12; va + 12 <= max_va; va += 4) {
-        if (va == g_resolved.dock_iconh_va) continue;
-        const uint32_t *p = reinterpret_cast<const uint32_t *>(base + va);
-        if (p[0] == pool_w0 &&
-            (p[1] & 0xFFFFFFE0u) == (pool_w1 & 0xFFFFFFE0u) &&
-            (p[2] & 0xFFE0FC00u) == 0x1e600800u &&
-            p[-3] == 0xb846b001u &&
-            p[-2] == 0x8b1c8021u &&
-            (p[-1] & 0xFFFFFFE0u) == 0xfc417020u) {
-            const uint32_t rep = chosen_word | (p[1] & 31u);
-            if (p[1] != rep &&
-                clone_page_write(reinterpret_cast<uintptr_t>(p + 1), &rep, sizeof(rep))) {
-                ++g_dockh_scale_patches;
+    if (g_resolved.dock_extras_scanned) {
+        for (uint8_t i = 0; i < g_resolved.dockh_scale_count; ++i) {
+            const uintptr_t va = g_resolved.dockh_scale_vas[i];
+            if (va < min_va + 12 || va + 12 > max_va) continue;
+            const uint32_t *p = reinterpret_cast<const uint32_t *>(base + va);
+            if (p[0] == pool_w0 &&
+                (p[1] & 0xFFFFFFE0u) == (pool_w1 & 0xFFFFFFE0u) &&
+                (p[2] & 0xFFE0FC00u) == 0x1e600800u &&
+                p[-3] == 0xb846b001u &&
+                p[-2] == 0x8b1c8021u &&
+                (p[-1] & 0xFFFFFFE0u) == 0xfc417020u) {
+                const uint32_t rep = chosen_word | (p[1] & 31u);
+                if (p[1] != rep &&
+                    clone_page_write(reinterpret_cast<uintptr_t>(p + 1), &rep, sizeof(rep))) {
+                    ++g_dockh_scale_patches;
+                }
+            }
+        }
+    } else {
+        for (uintptr_t va = min_va + 12; va + 12 <= max_va; va += 4) {
+            if (va == g_resolved.dock_iconh_va) continue;
+            const uint32_t *p = reinterpret_cast<const uint32_t *>(base + va);
+            if (p[0] == pool_w0 &&
+                (p[1] & 0xFFFFFFE0u) == (pool_w1 & 0xFFFFFFE0u) &&
+                (p[2] & 0xFFE0FC00u) == 0x1e600800u &&
+                p[-3] == 0xb846b001u &&
+                p[-2] == 0x8b1c8021u &&
+                (p[-1] & 0xFFFFFFE0u) == 0xfc417020u) {
+                const uint32_t rep = chosen_word | (p[1] & 31u);
+                if (p[1] != rep &&
+                    clone_page_write(reinterpret_cast<uintptr_t>(p + 1), &rep, sizeof(rep))) {
+                    ++g_dockh_scale_patches;
+                }
             }
         }
     }
@@ -2391,77 +2577,438 @@ void install_dockheight_scale_patches(uintptr_t base, uintptr_t min_va, uintptr_
 // Must run before install_dockicon_patches(): it rewrites p[-1] (the Dock iconSize load) into
 // a `bl`, after which this signature no longer matches.
 void install_dockgap_patches(uintptr_t base, uintptr_t min_va, uintptr_t max_va) {
-    if (!g_dockgap_en || min_va >= max_va) return;
+    if ((!g_dockgap_en && !g_pdockgap_en) || min_va >= max_va) return;
 
-    static const struct {
-        double ratio;
-        uint32_t word;
-    } kRatios[] = {
-        {0.4375, 0x1e6b9001u},  // gap = 0.2188x icon
-        {0.46875, 0x1e6bd001u}, // gap = 0.2344x icon
-        {0.50, 0x1e6c1001u},    // gap = 0.2500x icon
-        {0.53125, 0x1e6c3001u}, // gap = 0.2656x icon
-        {0.5625, 0x1e6c5001u},  // gap = 0.2812x icon
-        {0.59375, 0x1e6c7001u}, // gap = 0.2969x icon
-        {0.625, 0x1e6c9001u},   // gap = 0.3125x icon
-    };
-    double want_ratio = 0.5625;
-    memcpy(&want_ratio, &g_dockgap_bits, sizeof(want_ratio));
-    double chosen_r = kRatios[0].ratio;
-    uint32_t chosen_word = kRatios[0].word;
-    double best = 1e9;
-    for (const auto &rt : kRatios) {
-        double d = rt.ratio > want_ratio ? rt.ratio - want_ratio : want_ratio - rt.ratio;
-        if (d < best) {
-            best = d;
-            chosen_r = rt.ratio;
-            chosen_word = rt.word;
+    const size_t gap_tramp_va = ((max_va + 15u) & ~size_t(15u)) + 32u;
+    const size_t page_end = (max_va + 0xFFFu) & ~size_t(0xFFFu);
+    if (gap_tramp_va + 16u > page_end) {
+        logf("dockgap: insufficient RX tail slack (%#zx > %#zx)", gap_tramp_va + 16u, page_end);
+        return;
+    }
+    uint8_t tramp[16] = {};
+    uint32_t *tw = reinterpret_cast<uint32_t *>(tramp);
+    tw[0] = 0x58000050u; // ldr x16, #8
+    tw[1] = 0xD61F0200u; // br x16
+    *reinterpret_cast<uint64_t *>(tramp + 8) = reinterpret_cast<uint64_t>(hc_dockgap_entry);
+    if (!clone_page_write(base + gap_tramp_va, tramp, sizeof(tramp))) {
+        logf("dockgap: tramp write failed at %#zx", gap_tramp_va);
+        return;
+    }
+
+    if (g_resolved.dock_extras_scanned) {
+        for (uint8_t i = 0; i < g_resolved.dockgap_count; ++i) {
+            const uintptr_t va = g_resolved.dockgap_vas[i];
+            if (va < min_va + 12 || va + 20 > max_va) continue;
+            const uint32_t *p = reinterpret_cast<const uint32_t *>(base + va);
+            if (p[-3] != 0xb846b001u || p[-2] != 0x8b1c8021u || p[-1] != 0xfc417020u ||
+                p[2] != 0x1e610802u || p[3] != 0x1e601000u || p[4] != 0x1e601841u) {
+                continue;
+            }
+            const int64_t delta = (static_cast<int64_t>(gap_tramp_va) - static_cast<int64_t>(va + 4)) >> 2;
+            if (delta < -(1LL << 25) || delta >= (1LL << 25)) continue;
+            const uint32_t bl = 0x94000000u | (static_cast<uint32_t>(delta) & 0x03FFFFFFu);
+            if (p[1] != bl &&
+                clone_page_write(reinterpret_cast<uintptr_t>(p + 1), &bl, sizeof(bl))) {
+                ++g_dockgap_patches;
+            }
+        }
+    } else {
+        // Every site shares one pool entry: pin the first hit's address words so a look-alike
+        // sequence loading some other constant is never touched.
+        uint32_t pool_w0 = 0;
+        uint32_t pool_w1 = 0;
+        bool have_pool = false;
+        for (uintptr_t va = min_va + 12; va + 20 <= max_va; va += 4) {
+            const uint32_t *p = reinterpret_cast<const uint32_t *>(base + va);
+            if (p[-3] != 0xb846b001u ||                 // ldur w1, [x0, #0x6b]
+                p[-2] != 0x8b1c8021u ||                 // add  x1, x1, x28, lsl #32
+                p[-1] != 0xfc417020u ||                 // ldur d0, [x1, #0x17]  (Dock iconSize)
+                (p[0] & 0xFFC003FFu) != 0x91400371u ||  // add  x17, x27, #P, lsl #12
+                (p[1] & 0xFFC003FFu) != 0xfd400221u ||  // ldr  d1, [x17, #O]  (paddingRatio)
+                p[2] != 0x1e610802u ||                  // fmul d2, d0, d1
+                p[3] != 0x1e601000u ||                  // fmov d0, #2.0
+                p[4] != 0x1e601841u) {                  // fdiv d1, d2, d0
+                continue;
+            }
+            if (!have_pool) {
+                pool_w0 = p[0];
+                pool_w1 = p[1];
+                have_pool = true;
+            } else if (p[0] != pool_w0 || p[1] != pool_w1) {
+                continue;
+            }
+            const int64_t delta = (static_cast<int64_t>(gap_tramp_va) - static_cast<int64_t>(va + 4)) >> 2;
+            if (delta < -(1LL << 25) || delta >= (1LL << 25)) continue;
+            const uint32_t bl = 0x94000000u | (static_cast<uint32_t>(delta) & 0x03FFFFFFu);
+            if (p[1] != bl &&
+                clone_page_write(reinterpret_cast<uintptr_t>(p + 1), &bl, sizeof(bl))) {
+                ++g_dockgap_patches;
+            }
+        }
+    }
+    double ld = 0.5625, pd = 0.36;
+    memcpy(&ld, &g_dockgap_bits, sizeof(ld));
+    memcpy(&pd, &g_pdockgap_bits, sizeof(pd));
+    logf("dockgap: patched %llu sites via tramp %#zx (land=%.4f port=%.4f)",
+         g_dockgap_patches, gap_tramp_va, ld, pd);
+}
+
+void install_dockrecent_patch(uintptr_t base, uintptr_t min_va, uintptr_t max_va) {
+    if ((g_dockrecent_val < 0 && g_pdockrecent_val < 0) || min_va >= max_va) return;
+
+    // Locate the unique `mov x5, #3` in Dock_HotSeatsRecentsProvider._fetchAndProcessRecommendItems.
+    // Scanning directly works for both static profiles (e.g. 8.01.03.311) and auto-scanned builds.
+    uintptr_t target_va = 0;
+    if (g_resolved.dock_extras_scanned) {
+        if (g_resolved.dock_recent_va >= min_va && g_resolved.dock_recent_va + 12 <= max_va) {
+            const uint32_t w = *reinterpret_cast<const uint32_t *>(base + g_resolved.dock_recent_va);
+            if (w == 0xaa0503e3u) target_va = g_resolved.dock_recent_va;
+        }
+        if (!target_va) {
+            logf("dockrecent: cached va %#x mismatch, skipping", g_resolved.dock_recent_va);
+            return;
+        }
+    } else {
+        int hits = 0;
+        for (uintptr_t va = min_va; va + 52u <= max_va; va += 4u) {
+            const uint32_t *p = reinterpret_cast<const uint32_t *>(base + va);
+            if (p[0] != 0xb84e7001u ||                          // ldur w1, [x0, #0xe7]
+                p[1] != 0x8b1c8021u ||                          // add  x1, x1, x28, lsl #32
+                p[2] != 0x37200061u ||                          // tbnz w1, #4, .+12
+                p[3] != 0xd2800065u ||                          // mov  x5, #3
+                p[4] != 0x14000002u ||                          // b    .+8
+                (p[5] & 0xFFC003FFu) != 0xf84003a5u ||          // ldur x5, [x29, #imm9]
+                (p[6] & 0xFFC003FFu) != 0xf84003a0u ||          // ldur x0, [x29, #imm9]
+                (p[7] & 0xFFC003FFu) != 0xf84003a4u ||          // ldur x4, [x29, #imm9]
+                p[8] != 0xaa0003e1u ||                          // mov  x1, x0
+                p[9] != 0xaa0403e2u ||                          // mov  x2, x4
+                p[10] != 0xaa0503e3u ||                         // mov  x3, x5
+                (p[11] & 0xFFC003FFu) != 0xf80003a5u ||         // stur x5, [x29, #imm9]
+                (p[5] & 0x001FF000u) != (p[11] & 0x001FF000u) || // same stack slot
+                (p[12] & 0xFC000000u) != 0x94000000u) {         // bl   <truncate>
+                continue;
+            }
+            target_va = va + 40u; // p[10]: `mov x3, x5` (0xaa0503e3u), convergence of all maxCount paths
+            ++hits;
+        }
+        if (hits != 1) {
+            logf("dockrecent: scan hits=%d (expected 1), skipping", hits);
+            return;
         }
     }
 
-    // Every site shares one pool entry: pin the first hit's address words so a look-alike
-    // sequence loading some other constant is never touched.
-    uint32_t pool_w0 = 0;
-    uint32_t pool_w1 = 0;
-    bool have_pool = false;
-    for (uintptr_t va = min_va + 12; va + 20 <= max_va; va += 4) {
-        const uint32_t *p = reinterpret_cast<const uint32_t *>(base + va);
-        if (p[-3] != 0xb846b001u ||                 // ldur w1, [x0, #0x6b]
-            p[-2] != 0x8b1c8021u ||                 // add  x1, x1, x28, lsl #32
-            p[-1] != 0xfc417020u ||                 // ldur d0, [x1, #0x17]  (Dock iconSize)
-            (p[0] & 0xFFC003FFu) != 0x91400371u ||  // add  x17, x27, #P, lsl #12
-            (p[1] & 0xFFC003FFu) != 0xfd400221u ||  // ldr  d1, [x17, #O]  (paddingRatio)
-            p[2] != 0x1e610802u ||                  // fmul d2, d0, d1
-            p[3] != 0x1e601000u ||                  // fmov d0, #2.0
-            p[4] != 0x1e601841u) {                  // fdiv d1, d2, d0
-            continue;
+    // Place 16-byte trampoline in RX tail slack at +48 (after dockicon +0..31 and dockgap +32..47).
+    const size_t rec_tramp_va = ((max_va + 15u) & ~size_t(15u)) + 48u;
+    const size_t page_end = (max_va + 0xFFFu) & ~size_t(0xFFFu);
+    if (rec_tramp_va + 16u > page_end) {
+        logf("dockrecent: insufficient RX tail slack (%#zx > %#zx)", rec_tramp_va + 16u, page_end);
+        return;
+    }
+    const int64_t delta =
+        (static_cast<int64_t>(rec_tramp_va) - static_cast<int64_t>(target_va)) >> 2;
+    if (delta < -(1LL << 25) || delta >= (1LL << 25)) {
+        logf("dockrecent: branch out of range (%#zx -> %#zx)", target_va, rec_tramp_va);
+        return;
+    }
+
+    uint8_t tramp[16] = {};
+    uint32_t *tw = reinterpret_cast<uint32_t *>(tramp);
+    tw[0] = 0x58000050u; // ldr x16, #8
+    tw[1] = 0xD61F0200u; // br x16
+    *reinterpret_cast<uint64_t *>(tramp + 8) = reinterpret_cast<uint64_t>(hc_dockrecent_entry);
+    if (!clone_page_write(base + rec_tramp_va, tramp, sizeof(tramp))) {
+        logf("dockrecent: tramp write failed at %#zx", rec_tramp_va);
+        return;
+    }
+
+    const uint32_t bl = 0x94000000u | (static_cast<uint32_t>(delta) & 0x03FFFFFFu);
+    if (clone_page_write(base + target_va, &bl, sizeof(bl))) {
+        ++g_dockrecent_patches;
+        logf("dockrecent: patched %#zx via tramp %#zx (land=%d port=%d)",
+             target_va, rec_tramp_va, g_dockrecent_val, g_pdockrecent_val);
+    } else {
+        logf("dockrecent: site write failed at %#zx", target_va);
+    }
+}
+
+void install_dockallapps_and_swipe_patches(uintptr_t base, uintptr_t min_va, uintptr_t max_va) {
+    if ((!g_dockallapps_en && !g_nodrawerswipe_en && !g_norelay_en) || min_va + 0x1000u >= max_va) return;
+
+    uintptr_t cit_beq_va = 0;
+    uint32_t lsm_off = 0, norm_off = 0, aa_off = 0;
+    int cit_hits = 0;
+
+    uintptr_t aa_factory_va = 0;
+    uintptr_t home_factory_va = 0;
+    uintptr_t home_call_va = 0;
+    uintptr_t rg_tbnz_va = 0;
+    uintptr_t asm_tbnz_va = 0;
+    uintptr_t goto_state_va = 0;
+    uintptr_t tap_skip_va = 0;
+    uintptr_t tap_isreg_call_va = 0;
+    bool all_ok = false;
+
+    if (g_resolved.dock_extras_scanned) {
+        if (g_resolved.cit_beq_va && g_resolved.static_lsm_off &&
+            g_resolved.static_state_normal_off && g_resolved.static_state_allapps_off) {
+            cit_beq_va = g_resolved.cit_beq_va;
+            lsm_off = g_resolved.static_lsm_off;
+            norm_off = g_resolved.static_state_normal_off;
+            aa_off = g_resolved.static_state_allapps_off;
+            cit_hits = 1;
         }
-        if (!have_pool) {
-            pool_w0 = p[0];
-            pool_w1 = p[1];
-            have_pool = true;
-        } else if (p[0] != pool_w0 || p[1] != pool_w1) {
-            continue;
+        aa_factory_va = g_resolved.aa_factory_va;
+        home_factory_va = g_resolved.home_factory_va;
+        home_call_va = g_resolved.home_call_va;
+        rg_tbnz_va = g_resolved.rg_tbnz_va;
+        asm_tbnz_va = g_resolved.asm_tbnz_va;
+        goto_state_va = g_resolved.goto_state_va;
+        tap_isreg_call_va = g_resolved.tap_isreg_call_va;
+        tap_skip_va = g_resolved.tap_skip_va;
+        all_ok = (cit_hits == 1 && aa_factory_va && home_factory_va && home_call_va &&
+                  rg_tbnz_va && asm_tbnz_va && goto_state_va && tap_isreg_call_va &&
+                  tap_skip_va && g_static_state_mgr_off);
+    } else {
+        auto find_pro = [&](uintptr_t va) -> uintptr_t {
+            if (va < min_va) return 0;
+            const uintptr_t stop = (va > min_va + 600u * 4u) ? (va - 600u * 4u) : min_va;
+            for (uintptr_t pva = va;; pva -= 4u) {
+                if (*reinterpret_cast<const uint32_t *>(base + pva) == kDartPrologueWord) return pva;
+                if (pva <= stop || pva < min_va + 4u) break;
+            }
+            return 0;
+        };
+
+        auto find_bl_unique = [&](uintptr_t target_va) -> uintptr_t {
+            if (!target_va) return 0;
+            uintptr_t hit = 0;
+            int cnt = 0;
+            for (uintptr_t va = min_va; va + 4u <= max_va; va += 4u) {
+                const uint32_t w = *reinterpret_cast<const uint32_t *>(base + va);
+                if ((w & 0xFC000000u) != 0x94000000u) continue;
+                const int64_t rel = static_cast<int64_t>(static_cast<int32_t>(w << 6) >> 6) * 4;
+                if (static_cast<int64_t>(va) + rel == static_cast<int64_t>(target_va)) {
+                    hit = va;
+                    ++cnt;
+                }
+            }
+            return cnt == 1 ? hit : 0;
+        };
+
+        // 1. Scan AllAppsSwipeController.canInterceptTouch for normal/allApps state check.
+        for (uintptr_t va = min_va + 48u; va + 192u <= max_va; va += 4u) {
+            const uint32_t *p = reinterpret_cast<const uint32_t *>(base + va);
+            if (p[0] != 0xb8457001u || p[1] != 0x8b1c8021u) continue;
+            if (p[3] != 0xf9403f40u || (p[4] & 0xFFC003FFu) != 0xf9400000u ||
+                p[13] != 0x6b01001fu || (p[14] & 0xFF00001Fu) != 0x54000000u ||
+                p[16] != 0xb8457001u || p[17] != 0x8b1c8021u ||
+                p[19] != 0xf9403f40u || (p[20] & 0xFFC003FFu) != 0xf9400000u ||
+                p[29] != 0x6b01001fu || (p[30] & 0xFF00001Fu) != 0x54000000u) {
+                continue;
+            }
+            uint32_t cur_lsm = 0;
+            for (int back = 2; back <= 11; ++back) {
+                if (p[-back] == 0xf9403f40u && (p[-back + 1] & 0xFFC003FFu) == 0xf9400000u) {
+                    cur_lsm = ((p[-back + 1] >> 10) & 0xFFFu) * 8u;
+                    break;
+                }
+            }
+            if (!cur_lsm) continue;
+            lsm_off = cur_lsm;
+            norm_off = ((p[4] >> 10) & 0xFFFu) * 8u;
+            aa_off = ((p[20] >> 10) & 0xFFFu) * 8u;
+            cit_beq_va = va + 14u * 4u;
+            ++cit_hits;
         }
-        if (p[1] != chosen_word &&
-            clone_page_write(reinterpret_cast<uintptr_t>(p + 1), &chosen_word, sizeof(chosen_word))) {
-            ++g_dockgap_patches;
+
+        if ((g_dockallapps_en || g_norelay_en) && cit_hits == 1) {
+            int aa_hits = 0, hm_hits = 0, gts_hits = 0, tap_hits = 0;
+            for (uintptr_t va = min_va; va + 128u <= max_va; va += 4u) {
+                const uint32_t *p = reinterpret_cast<const uint32_t *>(base + va);
+                if (p[0] == 0xd289c4c0u) {
+                    for (int k = 1; k < 32; ++k) {
+                        if (p[k] == 0xd280fb02u) { aa_factory_va = find_pro(va); ++aa_hits; break; }
+                    }
+                } else if (p[0] == 0xd289c540u && va + 160u <= max_va) {
+                    for (int k = 1; k < 40; ++k) {
+                        if (p[k] == 0xd280fb80u) { home_factory_va = find_pro(va); ++hm_hits; break; }
+                    }
+                } else if (va + 192u <= max_va &&
+                           p[0] == 0xa9bf79fdu && p[1] == 0xaa0f03fdu &&
+                           p[3] == 0xf81f83a1u && p[4] == 0xf81f03a2u && p[5] == 0xf81e83a3u &&
+                           p[6] == 0xd2800021u && (p[7] & 0xFC000000u) == 0x94000000u &&
+                           p[8] == 0xaa0003e1u && p[9] == 0xf85f03a0u && p[11] == 0xb800f020u) {
+                    for (int k = 12; k < 48; ++k) {
+                        if (p[k] == 0xb8457022u) { goto_state_va = va; ++gts_hits; break; }
+                    }
+                } else if (va + 240u <= max_va &&
+                           (p[0] & 0xFFC003FFu) == 0x91400370u &&
+                           (p[1] & 0xFFC003FFu) == 0xf9400210u &&
+                           p[2] == 0xf90001f0u && p[3] == 0xf9402b64u &&
+                           (p[4] & 0xFC000000u) == 0x94000000u &&
+                           p[5] == 0x372002c0u &&
+                           p[29] == 0xaa1603e2u && p[32] == 0xaa0003e2u && p[33] == 0xf9403b64u) {
+                    tap_isreg_call_va = va + 4u * 4u;
+                    tap_skip_va = va + 27u * 4u;
+                    ++tap_hits;
+                }
+            }
+
+            home_call_va = (hm_hits == 1) ? find_bl_unique(home_factory_va) : 0;
+            const uintptr_t rg_fn_va = find_pro(home_call_va);
+            int rg_tbnz_hits = 0;
+            if (rg_fn_va && home_call_va > rg_fn_va) {
+                for (uintptr_t va = rg_fn_va; va < home_call_va; va += 4u) {
+                    if ((*reinterpret_cast<const uint32_t *>(base + va) & 0xFFF8001Fu) == 0x37200000u) {
+                        rg_tbnz_va = va;
+                        ++rg_tbnz_hits;
+                    }
+                }
+            }
+            const uintptr_t rg_call_va = find_bl_unique(rg_fn_va);
+            asm_tbnz_va = (rg_call_va > min_va + 20u) ? (rg_call_va - 20u) : 0;
+            const bool asm_tbnz_ok =
+                asm_tbnz_va &&
+                ((*reinterpret_cast<const uint32_t *>(base + asm_tbnz_va) & 0xFFF8001Fu) == 0x37200000u);
+
+            all_ok = (aa_hits == 1 && aa_factory_va && hm_hits == 1 && home_factory_va &&
+                      home_call_va && rg_fn_va && rg_tbnz_hits == 1 && asm_tbnz_ok &&
+                      gts_hits == 1 && tap_hits == 1 && g_static_state_mgr_off);
+            if (!all_ok) {
+                logf("dockallapps: scan incomplete aa=%d(%#zx) hm=%d(%#zx) call=%#zx rg=%#zx tbnz=%d "
+                     "asm=%d gts=%d(%#zx) tap=%d(%#zx) sm=%#x",
+                     aa_hits, aa_factory_va, hm_hits, home_factory_va, home_call_va, rg_fn_va,
+                     rg_tbnz_hits, asm_tbnz_ok ? 1 : 0, gts_hits, goto_state_va, tap_hits, tap_skip_va,
+                     g_static_state_mgr_off);
+            }
         }
     }
-    logf("dockgap: patched %llu sites (ratio=%.4f word=%#x)",
-         g_dockgap_patches, chosen_r, chosen_word);
+
+    if (cit_hits == 1) {
+        g_static_lsm_off = lsm_off;
+        g_static_state_normal_off = norm_off;
+        g_static_state_allapps_off = aa_off;
+        if (g_nodrawerswipe_en) {
+            if (clone_page_write(base + cit_beq_va, &kNop, sizeof(kNop))) {
+                ++g_nodrawerswipe_patches;
+                logf("nodrawerswipe: patched %#zx (lsm=%#x norm=%#x allapps=%#x)",
+                     cit_beq_va, lsm_off, norm_off, aa_off);
+            }
+        }
+    } else {
+        logf("nodrawerswipe: canInterceptTouch scan hits=%d, skipping", cit_hits);
+    }
+
+    if (g_norelay_en && asm_tbnz_va > min_va + 0x400u) {
+        uintptr_t relay_bne_va = 0;
+        int relay_hits = 0;
+        const uintptr_t lo = asm_tbnz_va - 0x400u;
+        for (uintptr_t va = lo; va + 32u <= asm_tbnz_va; va += 4u) {
+            const uint32_t *p = reinterpret_cast<const uint32_t *>(base + va);
+            if (p[0] == 0xf85f83a0u &&                 // ldur x0, [x29, #-0x8]
+                p[1] == 0xb843b001u &&                 // ldur w1, [x0, #0x3b]
+                p[2] == 0x8b1c8021u &&                 // add  x1, x1, x28, lsl #32
+                p[3] == 0x6b16003fu &&                 // cmp  w1, w22
+                p[4] == 0x54000061u &&                 // b.ne +12 (skip null fallback)
+                p[5] == 0xaa1603e0u &&                 // mov  x0, x22 (null)
+                (p[6] & 0xFC000000u) == 0x14000000u && // b <skip_relay>
+                (p[7] & 0xFC000000u) == 0x94000000u) { // bl <getRelayItems>
+                relay_bne_va = va + 4u * 4u;
+                ++relay_hits;
+            }
+        }
+        if (relay_hits == 1) {
+            if (clone_page_write(base + relay_bne_va, &kNop, sizeof(kNop))) {
+                ++g_norelay_patches;
+                logf("norelay: patched %#zx", relay_bne_va);
+            }
+        } else {
+            logf("norelay: scan hits=%d (expected 1), skipping", relay_hits);
+        }
+    }
+
+    if (!g_dockallapps_en || !all_ok) return;
+
+    const size_t right_tramp_va = ((max_va + 15u) & ~size_t(15u)) + 64u;
+    const size_t gate_tramp_va = right_tramp_va + 16u;
+    const size_t page_end = (max_va + 0xFFFu) & ~size_t(0xFFFu);
+    if (gate_tramp_va + 16u > page_end) {
+        logf("dockallapps: insufficient RX tail slack (%#zx > %#zx)", gate_tramp_va + 16u, page_end);
+        return;
+    }
+    const int64_t call_delta =
+        (static_cast<int64_t>(right_tramp_va) - static_cast<int64_t>(home_call_va)) >> 2;
+    const int64_t gate_delta =
+        (static_cast<int64_t>(gate_tramp_va) - static_cast<int64_t>(tap_isreg_call_va)) >> 2;
+    const int64_t tbnz_delta =
+        (static_cast<int64_t>(home_call_va) - static_cast<int64_t>(rg_tbnz_va)) >> 2;
+    if (call_delta < -(1LL << 25) || call_delta >= (1LL << 25) ||
+        gate_delta < -(1LL << 25) || gate_delta >= (1LL << 25) ||
+        tbnz_delta <= 0 || tbnz_delta >= 0x4000) {
+        logf("dockallapps: branch out of range call=%lld gate=%lld tbnz=%lld",
+             static_cast<long long>(call_delta), static_cast<long long>(gate_delta),
+             static_cast<long long>(tbnz_delta));
+        return;
+    }
+
+    const uint32_t isreg_w = *reinterpret_cast<const uint32_t *>(base + tap_isreg_call_va);
+    const int64_t isreg_rel = static_cast<int64_t>(static_cast<int32_t>(isreg_w << 6) >> 6) * 4;
+    g_is_registered_addr =
+        static_cast<uintptr_t>(static_cast<int64_t>(base + tap_isreg_call_va) + isreg_rel);
+
+    g_allapps_factory_addr = base + aa_factory_va;
+    g_home_factory_addr = base + home_factory_va;
+    g_goto_state_addr = base + goto_state_va;
+
+    uint8_t tramp[16] = {};
+    uint32_t *tw = reinterpret_cast<uint32_t *>(tramp);
+    tw[0] = 0x58000050u;
+    tw[1] = 0xD61F0200u;
+    *reinterpret_cast<uint64_t *>(tramp + 8) = reinterpret_cast<uint64_t>(hc_right_icon_entry);
+
+    uint8_t gate_tramp[16] = {};
+    uint32_t *gw = reinterpret_cast<uint32_t *>(gate_tramp);
+    gw[0] = 0x58000050u;
+    gw[1] = 0xD61F0200u;
+    *reinterpret_cast<uint64_t *>(gate_tramp + 8) = reinterpret_cast<uint64_t>(hc_allapps_gate_entry);
+
+    uint8_t tap_patch[16] = {};
+    uint32_t *tp = reinterpret_cast<uint32_t *>(tap_patch);
+    tp[0] = 0x58000050u;
+    tp[1] = 0xD61F0200u;
+    *reinterpret_cast<uint64_t *>(tap_patch + 8) = reinterpret_cast<uint64_t>(hc_allapps_tap_entry);
+
+    const uint32_t bl_tramp = 0x94000000u | (static_cast<uint32_t>(call_delta) & 0x03FFFFFFu);
+    const uint32_t bl_gate = 0x94000000u | (static_cast<uint32_t>(gate_delta) & 0x03FFFFFFu);
+    const uint32_t tbnz_word = 0x37200000u | (static_cast<uint32_t>(tbnz_delta) << 5);
+
+    if (clone_page_write(base + right_tramp_va, tramp, sizeof(tramp)) &&
+        clone_page_write(base + gate_tramp_va, gate_tramp, sizeof(gate_tramp)) &&
+        clone_page_write(base + home_call_va, &bl_tramp, sizeof(bl_tramp)) &&
+        clone_page_write(base + tap_isreg_call_va, &bl_gate, sizeof(bl_gate)) &&
+        clone_page_write(base + rg_tbnz_va, &tbnz_word, sizeof(tbnz_word)) &&
+        clone_page_write(base + asm_tbnz_va, &kNop, sizeof(kNop)) &&
+        clone_page_write(base + tap_skip_va, tap_patch, sizeof(tap_patch))) {
+        g_dockallapps_patches = 5;
+        logf("dockallapps: patched asm=%#zx rg=%#zx call=%#zx gate=%#zx tap=%#zx goto=%#zx tramp=%#zx",
+             asm_tbnz_va, rg_tbnz_va, home_call_va, tap_isreg_call_va, tap_skip_va, goto_state_va,
+             right_tramp_va);
+    } else {
+        logf("dockallapps: write failed");
+    }
 }
 
 void install_pdock_splices(uintptr_t base) {
     if (g_p_dockh_splice_en || g_l_dockh_splice_en) {
-        install_one_pdock(base, g_resolved.dock_iconh_va, kDockIconHWords,
-                          reinterpret_cast<void *>(hc_p_dockh_entry), &g_p_dockh_resume,
-                          "pdock_iconh");
+        install_one_pdock_pool(base, g_resolved.dock_iconh_va, kDockIconHWords[2],
+                               kDockIconHWords[3], reinterpret_cast<void *>(hc_p_dockh_entry),
+                               &g_p_dockh_resume, &g_p_dockh_pool_off, "pdock_iconh");
     }
     if (g_p_dock_hmargin_en || g_p_dock_minh_en || g_l_dockh_splice_en) {
-        install_one_pdock(base, g_resolved.calc_hmargin_va, kCalcHMarginWords,
-                          reinterpret_cast<void *>(hc_calc_hmargin_entry),
-                          &g_calc_hmargin_resume, "pdock_hmargin");
+        install_one_pdock_pool(base, g_resolved.calc_hmargin_va, kCalcHMarginWords[2],
+                               kCalcHMarginWords[3],
+                               reinterpret_cast<void *>(hc_calc_hmargin_entry),
+                               &g_calc_hmargin_resume, &g_calc_hmargin_pool_off, "pdock_hmargin");
         install_one_pdock(base, g_resolved.calc_minh_va, kCalcMinHWords,
                           reinterpret_cast<void *>(hc_calc_minh_entry), &g_calc_minh_resume,
                           "pdock_minh");
@@ -2809,11 +3356,11 @@ void init_config_from_props() {
         memcpy(&g_p_toppad_bits, &ptp, sizeof(ptp));
         g_p_toppad_en = 1;
     }
-    double pdi = read_prop_double("debug.kpad.pdockicon", p5 ? 58.5 : 58.0);
+    double pdi = read_prop_double("debug.kpad.pdockicon", p5 ? 56.5 : 58.0);
     if (pdi < 0) {
         g_p_dockicon_en = 0;
     } else {
-        if (pdi == 0) pdi = p5 ? 58.5 : 58.0;
+        if (pdi == 0) pdi = p5 ? 56.5 : 58.0;
         memcpy(&g_p_dockicon_bits, &pdi, sizeof(pdi));
         g_p_dockicon_en = 1;
     }
@@ -2833,7 +3380,7 @@ void init_config_from_props() {
         memcpy(&g_p_indh_bits, &pindh, sizeof(pindh));
         g_p_indh_en = 1;
     }
-    double phm = read_prop_double("debug.kpad.pdockhmargin", 41.0);
+    double phm = read_prop_double("debug.kpad.pdockhmargin", 32.0);
     if (phm >= 0) {
         memcpy(&g_p_dock_hmargin_bits, &phm, sizeof(phm));
         g_p_dock_hmargin_en = 1;
@@ -2881,6 +3428,56 @@ void init_config_from_props() {
         memcpy(&g_dockgap_bits, &dg, sizeof(dg));
         g_dockgap_en = 1;
     }
+    double pdg = read_prop_double("debug.kpad.pdockgap", 0.36);
+    if (pdg < 0) {
+        g_pdockgap_en = 0;
+    } else {
+        if (pdg == 0) pdg = 0.36;
+        memcpy(&g_pdockgap_bits, &pdg, sizeof(pdg));
+        g_pdockgap_en = 1;
+    }
+    logf("dockgap cfg: land=%.4f(en=%d) port=%.4f(en=%d)", dg, g_dockgap_en, pdg, g_pdockgap_en);
+
+    g_dockrecent_val = 2;
+    char dr_s[PROP_VALUE_MAX] = {};
+    if (__system_property_get("debug.kpad.dockrecent", dr_s) > 0) {
+        char *end = nullptr;
+        long v = strtol(dr_s, &end, 10);
+        if (end != dr_s) {
+            if (v < 0) g_dockrecent_val = -1;
+            else if (v > 3) g_dockrecent_val = 3;
+            else g_dockrecent_val = static_cast<int>(v);
+        }
+    }
+    g_pdockrecent_val = 1;
+    char pdr_s[PROP_VALUE_MAX] = {};
+    if (__system_property_get("debug.kpad.pdockrecent", pdr_s) > 0) {
+        char *end = nullptr;
+        long v = strtol(pdr_s, &end, 10);
+        if (end != pdr_s) {
+            if (v < 0) g_pdockrecent_val = -1;
+            else if (v > 3) g_pdockrecent_val = 3;
+            else g_pdockrecent_val = static_cast<int>(v);
+        }
+    }
+    logf("dockrecent cfg: land=%d port=%d", g_dockrecent_val, g_pdockrecent_val);
+
+    g_dockallapps_en = 1;
+    char daa[PROP_VALUE_MAX] = {};
+    if (__system_property_get("debug.kpad.dockallapps", daa) > 0 && daa[0] == '0') {
+        g_dockallapps_en = 0;
+    }
+    g_nodrawerswipe_en = 1;
+    char nds[PROP_VALUE_MAX] = {};
+    if (__system_property_get("debug.kpad.nodrawerswipe", nds) > 0 && nds[0] == '0') {
+        g_nodrawerswipe_en = 0;
+    }
+    g_norelay_en = 1;
+    char nrl[PROP_VALUE_MAX] = {};
+    if (__system_property_get("debug.kpad.norelay", nrl) > 0 && nrl[0] == '0') {
+        g_norelay_en = 0;
+    }
+    logf("dockallapps cfg: en=%d nodrawerswipe=%d norelay=%d", g_dockallapps_en, g_nodrawerswipe_en, g_norelay_en);
 
     double ds = read_prop_double("debug.kpad.dotsize", 6.0);
     if (ds > 0) {
@@ -3079,11 +3676,221 @@ struct CensusGuard {
     bool ok() const { return flag != nullptr; }
 };
 
+void scan_dock_extras_once(uintptr_t base, size_t min_va, size_t max_va, ResolvedProfile *prof) {
+    if (!prof || min_va + 0x1000u >= max_va) return;
+
+    auto find_pro = [&](uintptr_t va) -> uintptr_t {
+        if (va < min_va) return 0;
+        const uintptr_t stop = (va > min_va + 600u * 4u) ? (va - 600u * 4u) : min_va;
+        for (uintptr_t pva = va;; pva -= 4u) {
+            if (*reinterpret_cast<const uint32_t *>(base + pva) == kDartPrologueWord) return pva;
+            if (pva <= stop || pva < min_va + 4u) break;
+        }
+        return 0;
+    };
+    auto find_bl_unique = [&](uintptr_t target_va) -> uintptr_t {
+        if (!target_va) return 0;
+        uintptr_t hit = 0;
+        int cnt = 0;
+        for (uintptr_t va = min_va; va + 4u <= max_va; va += 4u) {
+            const uint32_t w = *reinterpret_cast<const uint32_t *>(base + va);
+            if ((w & 0xFC000000u) != 0x94000000u) continue;
+            const int64_t rel = static_cast<int64_t>(static_cast<int32_t>(w << 6) >> 6) * 4;
+            if (static_cast<int64_t>(va) + rel == static_cast<int64_t>(target_va)) {
+                hit = va;
+                ++cnt;
+            }
+        }
+        return cnt == 1 ? hit : 0;
+    };
+
+    uint32_t hs_pool_w0 = 0, hs_pool_w1 = 0;
+    bool have_hs_pool = false;
+    if (prof->dock_iconh_va && prof->dock_iconh_va + 8 <= max_va) {
+        const uint32_t *hdr = reinterpret_cast<const uint32_t *>(base + prof->dock_iconh_va);
+        if ((hdr[0] & 0xFFC003FFu) == 0x91400371u && (hdr[1] & 0xFFC003FFu) == 0xfd400222u) {
+            hs_pool_w0 = hdr[0];
+            hs_pool_w1 = hdr[1];
+            have_hs_pool = true;
+        }
+    }
+
+    uint32_t gap_pool_w0 = 0, gap_pool_w1 = 0;
+    bool have_gap_pool = false;
+    const uint32_t dgc_va = prof->dock_grid_cfg_va;
+    const bool have_dgc = (dgc_va && dgc_va + 0x70 <= max_va &&
+                           *reinterpret_cast<const uint32_t *>(base + dgc_va) == kDartPrologueWord &&
+                           match_words(reinterpret_cast<const uint32_t *>(base + dgc_va + 0x58),
+                                       kDockGridCfgSig, 5));
+
+    uint8_t hs_cnt = 0, gap_cnt = 0, di_cnt = 0;
+    uintptr_t rec_va = 0;
+    int rec_hits = 0;
+    uintptr_t cit_va = 0;
+    uint32_t lsm_off = 0, norm_off = 0, aa_off = 0;
+    int cit_hits = 0;
+    uintptr_t aa_va = 0, hm_va = 0, gts_va = 0, tap_isreg_va = 0, tap_skip_va = 0;
+    int aa_hits = 0, hm_hits = 0, gts_hits = 0, tap_hits = 0;
+
+    // Pass 1: single unified linear scan of .text collecting all Dock / Recent / AllApps / Swipe targets
+    for (uintptr_t va = min_va; va + 16u <= max_va; va += 4u) {
+        const uint32_t *p = reinterpret_cast<const uint32_t *>(base + va);
+        const uint32_t w0 = p[0];
+
+        // dockh_scale
+        if (have_hs_pool && va >= min_va + 12u && va + 12u <= max_va && va != prof->dock_iconh_va &&
+            w0 == hs_pool_w0 &&
+            (p[1] & 0xFFFFFFE0u) == (hs_pool_w1 & 0xFFFFFFE0u) &&
+            (p[2] & 0xFFE0FC00u) == 0x1e600800u &&
+            p[-3] == 0xb846b001u && p[-2] == 0x8b1c8021u && (p[-1] & 0xFFFFFFE0u) == 0xfc417020u &&
+            hs_cnt < 16) {
+            prof->dockh_scale_vas[hs_cnt++] = static_cast<uint32_t>(va);
+        }
+
+        // dockgap
+        if (va >= min_va + 12u && va + 20u <= max_va &&
+            p[-3] == 0xb846b001u && p[-2] == 0x8b1c8021u && p[-1] == 0xfc417020u &&
+            (w0 & 0xFFC003FFu) == 0x91400371u && (p[1] & 0xFFC003FFu) == 0xfd400221u &&
+            p[2] == 0x1e610802u && p[3] == 0x1e601000u && p[4] == 0x1e601841u) {
+            if (!have_gap_pool) {
+                gap_pool_w0 = w0;
+                gap_pool_w1 = p[1];
+                have_gap_pool = true;
+            }
+            if (w0 == gap_pool_w0 && p[1] == gap_pool_w1 && gap_cnt < 32) {
+                prof->dockgap_vas[gap_cnt++] = static_cast<uint32_t>(va);
+            }
+        }
+
+        // dockicon (`bl _dockGridConfig`)
+        if (have_dgc && va >= 0x800000u && (w0 & 0xFC000000u) == 0x94000000u) {
+            const int64_t rel_call = static_cast<int64_t>(static_cast<int32_t>(w0 << 6) >> 6) * 4;
+            if (static_cast<int64_t>(va) + rel_call == static_cast<int64_t>(dgc_va) &&
+                p[1] == 0xb846b001u && p[2] == 0x8b1c8021u &&
+                (p[3] == 0xfc417020u || p[3] == 0xfc417021u) && di_cnt < 96) {
+                prof->dockicon_vas[di_cnt] = static_cast<uint32_t>(va);
+                prof->dockicon_is_d1[di_cnt] = (p[3] == 0xfc417021u) ? 1u : 0u;
+                ++di_cnt;
+            }
+        }
+
+        // dockrecent
+        if (w0 == 0xb84e7001u && va + 52u <= max_va &&
+            p[1] == 0x8b1c8021u && p[2] == 0x37200061u && p[3] == 0xd2800065u && p[4] == 0x14000002u &&
+            (p[5] & 0xFFC003FFu) == 0xf84003a5u && (p[6] & 0xFFC003FFu) == 0xf84003a0u &&
+            (p[7] & 0xFFC003FFu) == 0xf84003a4u && p[8] == 0xaa0003e1u && p[9] == 0xaa0403e2u &&
+            p[10] == 0xaa0503e3u && (p[11] & 0xFFC003FFu) == 0xf80003a5u &&
+            (p[5] & 0x001FF000u) == (p[11] & 0x001FF000u) && (p[12] & 0xFC000000u) == 0x94000000u) {
+            rec_va = va + 40u;
+            ++rec_hits;
+        }
+
+        // nodrawerswipe (canInterceptTouch)
+        if (w0 == 0xb8457001u && va >= min_va + 48u && va + 192u <= max_va &&
+            p[1] == 0x8b1c8021u && p[3] == 0xf9403f40u && (p[4] & 0xFFC003FFu) == 0xf9400000u &&
+            p[13] == 0x6b01001fu && (p[14] & 0xFF00001Fu) == 0x54000000u &&
+            p[16] == 0xb8457001u && p[17] == 0x8b1c8021u &&
+            p[19] == 0xf9403f40u && (p[20] & 0xFFC003FFu) == 0xf9400000u &&
+            p[29] == 0x6b01001fu && (p[30] & 0xFF00001Fu) == 0x54000000u) {
+            uint32_t cur_lsm = 0;
+            for (int back = 2; back <= 11; ++back) {
+                if (p[-back] == 0xf9403f40u && (p[-back + 1] & 0xFFC003FFu) == 0xf9400000u) {
+                    cur_lsm = ((p[-back + 1] >> 10) & 0xFFFu) * 8u;
+                    break;
+                }
+            }
+            if (cur_lsm) {
+                lsm_off = cur_lsm;
+                norm_off = ((p[4] >> 10) & 0xFFFu) * 8u;
+                aa_off = ((p[20] >> 10) & 0xFFFu) * 8u;
+                cit_va = va + 14u * 4u;
+                ++cit_hits;
+            }
+        }
+
+        // allapps_icon_factory
+        if (w0 == 0xd289c4c0u && va + 128u <= max_va) {
+            for (int k = 1; k < 32; ++k) {
+                if (p[k] == 0xd280fb02u) { aa_va = find_pro(va); ++aa_hits; break; }
+            }
+        }
+        // home_icon_factory
+        if (w0 == 0xd289c540u && va + 160u <= max_va) {
+            for (int k = 1; k < 40; ++k) {
+                if (p[k] == 0xd280fb80u) { hm_va = find_pro(va); ++hm_hits; break; }
+            }
+        }
+        // goToState
+        if (w0 == 0xa9bf79fdu && va + 192u <= max_va && p[1] == 0xaa0f03fdu &&
+            p[3] == 0xf81f83a1u && p[4] == 0xf81f03a2u && p[5] == 0xf81e83a3u &&
+            p[6] == 0xd2800021u && (p[7] & 0xFC000000u) == 0x94000000u &&
+            p[8] == 0xaa0003e1u && p[9] == 0xf85f03a0u && p[11] == 0xb800f020u) {
+            for (int k = 12; k < 48; ++k) {
+                if (p[k] == 0xb8457022u) { gts_va = va; ++gts_hits; break; }
+            }
+        }
+        // onAllAppsIconTap
+        if ((w0 & 0xFFC003FFu) == 0x91400370u && va + 240u <= max_va &&
+            (p[1] & 0xFFC003FFu) == 0xf9400210u && p[2] == 0xf90001f0u && p[3] == 0xf9402b64u &&
+            (p[4] & 0xFC000000u) == 0x94000000u && p[5] == 0x372002c0u &&
+            p[29] == 0xaa1603e2u && p[32] == 0xaa0003e2u && p[33] == 0xf9403b64u) {
+            tap_isreg_va = va + 4u * 4u;
+            tap_skip_va = va + 27u * 4u;
+            ++tap_hits;
+        }
+    }
+
+    prof->dockh_scale_count = hs_cnt;
+    prof->dockgap_count = gap_cnt;
+    prof->dockicon_count = di_cnt;
+    prof->dock_recent_va = (rec_hits == 1) ? static_cast<uint32_t>(rec_va) : 0u;
+    if (cit_hits == 1) {
+        prof->cit_beq_va = static_cast<uint32_t>(cit_va);
+        prof->static_lsm_off = lsm_off;
+        prof->static_state_normal_off = norm_off;
+        prof->static_state_allapps_off = aa_off;
+    }
+    if (aa_hits == 1) prof->aa_factory_va = static_cast<uint32_t>(aa_va);
+    if (hm_hits == 1 && hm_va) {
+        prof->home_factory_va = static_cast<uint32_t>(hm_va);
+        const uintptr_t hcall = find_bl_unique(hm_va);
+        const uintptr_t rg_fn = find_pro(hcall);
+        uintptr_t rg_tbnz = 0;
+        int rg_tbnz_hits = 0;
+        if (rg_fn && hcall > rg_fn) {
+            for (uintptr_t va = rg_fn; va < hcall; va += 4u) {
+                if ((*reinterpret_cast<const uint32_t *>(base + va) & 0xFFF8001Fu) == 0x37200000u) {
+                    rg_tbnz = va;
+                    ++rg_tbnz_hits;
+                }
+            }
+        }
+        const uintptr_t rg_call = find_bl_unique(rg_fn);
+        const uintptr_t asm_tbnz = (rg_call > min_va + 20u) ? (rg_call - 20u) : 0;
+        const bool asm_ok = asm_tbnz &&
+            ((*reinterpret_cast<const uint32_t *>(base + asm_tbnz) & 0xFFF8001Fu) == 0x37200000u);
+        if (hcall && rg_tbnz_hits == 1 && asm_ok) {
+            prof->home_call_va = static_cast<uint32_t>(hcall);
+            prof->rg_tbnz_va = static_cast<uint32_t>(rg_tbnz);
+            prof->asm_tbnz_va = static_cast<uint32_t>(asm_tbnz);
+        }
+    }
+    if (gts_hits == 1) prof->goto_state_va = static_cast<uint32_t>(gts_va);
+    if (tap_hits == 1) {
+        prof->tap_isreg_call_va = static_cast<uint32_t>(tap_isreg_va);
+        prof->tap_skip_va = static_cast<uint32_t>(tap_skip_va);
+    }
+    prof->dock_extras_scanned = 1u;
+}
+
 void install_dart_census() {
     static int census_busy = 0;
     CensusGuard guard(&census_busy);
     if (!guard.ok()) return;
     if (__atomic_load_n(&g_hooks_base, __ATOMIC_ACQUIRE)) return;
+
+    struct timespec tc0{};
+    clock_gettime(CLOCK_MONOTONIC, &tc0);
 
     ImageBaseCtx ctx{};
     dl_iterate_phdr(find_libapp_cb, &ctx);
@@ -3119,7 +3926,6 @@ void install_dart_census() {
         if (!has_scan) {
             has_scan = scan_libapp_profile(exec_ptr, exec_sz, static_cast<uint32_t>(min_vas[0]),
                                            &scanned);
-            if (has_scan) save_va_cache(exec_ptr, exec_sz, scanned);
         }
         if (has_scan) {
             if (!g_resolved.calc_hmargin_va) g_resolved.calc_hmargin_va = scanned.calc_hmargin_va;
@@ -3152,6 +3958,33 @@ void install_dart_census() {
             g_resolved.stock_ff_pool_off = scanned.stock_ff_pool_off;
             g_resolved.label_site_count = scanned.label_site_count;
             memcpy(g_resolved.label_sites, scanned.label_sites, sizeof(g_resolved.label_sites));
+            if (scanned.dock_extras_scanned) {
+                g_resolved.dock_extras_scanned = scanned.dock_extras_scanned;
+                g_resolved.dockh_scale_count = scanned.dockh_scale_count;
+                g_resolved.dockgap_count = scanned.dockgap_count;
+                g_resolved.dockicon_count = scanned.dockicon_count;
+                memcpy(g_resolved.dockh_scale_vas, scanned.dockh_scale_vas, sizeof(g_resolved.dockh_scale_vas));
+                memcpy(g_resolved.dockgap_vas, scanned.dockgap_vas, sizeof(g_resolved.dockgap_vas));
+                memcpy(g_resolved.dockicon_vas, scanned.dockicon_vas, sizeof(g_resolved.dockicon_vas));
+                memcpy(g_resolved.dockicon_is_d1, scanned.dockicon_is_d1, sizeof(g_resolved.dockicon_is_d1));
+                g_resolved.dock_recent_va = scanned.dock_recent_va;
+                g_resolved.cit_beq_va = scanned.cit_beq_va;
+                g_resolved.static_lsm_off = scanned.static_lsm_off;
+                g_resolved.static_state_normal_off = scanned.static_state_normal_off;
+                g_resolved.static_state_allapps_off = scanned.static_state_allapps_off;
+                g_resolved.aa_factory_va = scanned.aa_factory_va;
+                g_resolved.home_factory_va = scanned.home_factory_va;
+                g_resolved.home_call_va = scanned.home_call_va;
+                g_resolved.rg_tbnz_va = scanned.rg_tbnz_va;
+                g_resolved.asm_tbnz_va = scanned.asm_tbnz_va;
+                g_resolved.goto_state_va = scanned.goto_state_va;
+                g_resolved.tap_isreg_call_va = scanned.tap_isreg_call_va;
+                g_resolved.tap_skip_va = scanned.tap_skip_va;
+            }
+        }
+        if (!g_resolved.dock_extras_scanned) {
+            scan_dock_extras_once(bases[0], min_vas[0], max_vas[0], &g_resolved);
+            save_va_cache(exec_ptr, exec_sz, g_resolved);
         }
     } else {
         // Zero-maintenance fallback: auto-scan unknown libapp.so (with on-disk cache)
@@ -3165,7 +3998,6 @@ void install_dart_census() {
             ok = scan_libapp_profile(exec_ptr, exec_sz, static_cast<uint32_t>(ctx.min_exec_va[0]),
                                      &g_resolved);
             if (ok) {
-                save_va_cache(exec_ptr, exec_sz, g_resolved);
                 how = "auto-scan";
             }
         }
@@ -3178,6 +4010,10 @@ void install_dart_census() {
         max_vas[0] = ctx.max_exec_va[0];
         base_count = 1;
         g_max_exec_va = ctx.max_exec_va[0];
+        if (!g_resolved.dock_extras_scanned) {
+            scan_dock_extras_once(bases[0], min_vas[0], max_vas[0], &g_resolved);
+            save_va_cache(exec_ptr, exec_sz, g_resolved);
+        }
         snprintf(g_profile_name, sizeof(g_profile_name), "auto(%s)", how);
     }
 
@@ -3215,6 +4051,9 @@ void install_dart_census() {
         install_dockheight_scale_patches(bases[b], min_vas[b], max_vas[b]);
         install_dockgap_patches(bases[b], min_vas[b], max_vas[b]);
         install_dockicon_patches(bases[b], min_vas[b], max_vas[b]);
+        install_dockrecent_patch(bases[b], min_vas[b], max_vas[b]);
+        if (!g_static_state_mgr_off) g_static_state_mgr_off = g_resolved.static_state_mgr_off;
+        install_dockallapps_and_swipe_patches(bases[b], min_vas[b], max_vas[b]);
         install_pdock_splices(bases[b]);
         if (g_split_en) {
             install_orient_reload_splice(bases[b]);
@@ -3249,6 +4088,16 @@ void install_dart_census() {
 
     if (g_split_en || g_orient_noreflow_en) install_launcher_db_orient_patch();
 
+    struct timespec tc1{};
+    clock_gettime(CLOCK_MONOTONIC, &tc1);
+    const double census_ms =
+        (static_cast<double>(tc1.tv_sec - tc0.tv_sec) * 1000.0) +
+        (static_cast<double>(tc1.tv_nsec - tc0.tv_nsec) / 1000000.0);
+    logf("dart census done in %.2f ms (cached_extras=%u)",
+         census_ms, static_cast<unsigned>(g_resolved.dock_extras_scanned));
+    flog("dart census done in %.2f ms (cached_extras=%u)\n",
+         census_ms, static_cast<unsigned>(g_resolved.dock_extras_scanned));
+
     __atomic_store_n(&g_hooks_base, bases[0], __ATOMIC_RELEASE);
 }
 
@@ -3256,16 +4105,12 @@ void startup_worker() {
     for (int i = 0; i < 400 && !__atomic_load_n(&g_hooks_base, __ATOMIC_ACQUIRE); ++i) {
         usleep(5000);
     }
-    if (g_engine_loaded) {
-        notify_engine_libapp_loaded();
-    } else {
-        load_hyperceiler();
-    }
     usleep(2000000);
     logf("ready profile=%s land=%llu top=%.2f(%llu/%llu) port=%llu ptop=%.2f(%llu) "
          "labelsz=%.2f(%llu/%llu) labelwt=%llu/%llu ind=%llu hidearrow=%llu dockrad=%llu dotsize=%llu "
          "rowcol=%llu orient=%llu db_noreflow=%llu snap=%llu/%llu(%.2f) dock=%llu/%llu ldockh=%llu "
-         "scrmb=%llu pdock=%llu/%llu/%llu dockgap=%llu dockhscale=%llu",
+         "scrmb=%llu pdock=%llu/%llu/%llu dockgap=%llu/%llu dockhscale=%llu dockrecent=%llu/%llu "
+         "allapps=%llu/%llu/%llu noswipe=%llu norelay=%llu",
          g_profile_name,
          g_cfg_patches, g_toppad_last, g_toppad_hits, g_toppad_applied,
          g_p_patches, g_p_toppad_last, g_p_toppad_applied,
@@ -3277,11 +4122,15 @@ void startup_worker() {
          g_snap_applied, g_snap_hits, g_snap_last,
          g_dockicon_sites, g_dockicon_hits, g_l_dockh_hits, g_screen_mb_hits,
          g_p_dockh_hits, g_p_dock_hmargin_hits, g_p_dock_minh_hits,
-         g_dockgap_patches, g_dockh_scale_patches);
+         g_dockgap_patches, g_dockgap_hits, g_dockh_scale_patches,
+         g_dockrecent_patches, g_dockrecent_hits,
+         g_dockallapps_patches, g_dockallapps_hits, g_allapps_tap_hits, g_nodrawerswipe_patches,
+         g_norelay_patches);
     flog("ready profile=%s land=%llu top=%.2f(%llu/%llu) port=%llu ptop=%.2f(%llu) "
          "labelsz=%.2f(%llu/%llu) labelwt=%llu/%llu ind=%llu hidearrow=%llu dockrad=%llu dotsize=%llu "
          "rowcol=%llu orient=%llu db_noreflow=%llu snap=%llu/%llu(%.2f) dock=%llu/%llu ldockh=%llu "
-         "scrmb=%llu pdock=%llu/%llu/%llu dockgap=%llu dockhscale=%llu\n",
+         "scrmb=%llu pdock=%llu/%llu/%llu dockgap=%llu/%llu dockhscale=%llu dockrecent=%llu/%llu "
+         "allapps=%llu/%llu/%llu noswipe=%llu norelay=%llu\n",
          g_profile_name,
          g_cfg_patches, g_toppad_last, g_toppad_hits, g_toppad_applied,
          g_p_patches, g_p_toppad_last, g_p_toppad_applied,
@@ -3293,7 +4142,10 @@ void startup_worker() {
          g_snap_applied, g_snap_hits, g_snap_last,
          g_dockicon_sites, g_dockicon_hits, g_l_dockh_hits, g_screen_mb_hits,
          g_p_dockh_hits, g_p_dock_hmargin_hits, g_p_dock_minh_hits,
-         g_dockgap_patches, g_dockh_scale_patches);
+         g_dockgap_patches, g_dockgap_hits, g_dockh_scale_patches,
+         g_dockrecent_patches, g_dockrecent_hits,
+         g_dockallapps_patches, g_dockallapps_hits, g_allapps_tap_hits, g_nodrawerswipe_patches,
+         g_norelay_patches);
 }
 
 void on_app_specialized(const ZnHyosAppSpecializeArgs *args) {
@@ -3319,8 +4171,6 @@ void on_app_specialized(const ZnHyosAppSpecializeArgs *args) {
         }
     }
 
-    load_hyperceiler();
-    flog("engine load finished ok=%d\n", g_engine_loaded ? 1 : 0);
     std::thread(startup_worker).detach();
 }
 

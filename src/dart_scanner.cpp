@@ -108,7 +108,7 @@ uint32_t norm_prologue_word(uint32_t w) {
     if ((w & 0xFFC003E0u) == 0x91400360u) return 0; // add xN, x27, #imm, lsl #12
     if ((w & 0xFFC00000u) == 0xf9400000u) {         // ldr xN, [xM, #imm]
         uint32_t rn = (w >> 5) & 31u;
-        if (rn == 0 || rn == 1 || rn == 2 || rn == 16 || rn == 17 || rn == 27) {
+        if (rn == 0 || rn == 1 || rn == 2 || rn == 3 || rn == 4 || rn == 16 || rn == 17 || rn == 27) {
             return w & 0xFFC003FFu;
         }
     }

@@ -33,7 +33,6 @@ files = [
     ("post-fs-data.sh", root / "module" / "post-fs-data.sh", 0o755),
     ("uninstall.sh", root / "module" / "uninstall.sh", 0o755),
     ("lib/arm64-v8a/libkpad_hyos.so", root / "build" / "lib" / "arm64-v8a" / "libkpad_hyos.so", 0o644),
-    ("system/lib64/libHyperCeilerNative.so", root / "build" / "hc" / "libHyperCeilerNative.so.bin", 0o644),
 ]
 
 with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
@@ -56,10 +55,9 @@ PYEOF
 else
   STAGE="$(mktemp -d)"
   trap 'rm -rf "$STAGE"' EXIT
-  mkdir -p "$STAGE/lib/arm64-v8a" "$STAGE/system/lib64"
+  mkdir -p "$STAGE/lib/arm64-v8a"
   cp "$ROOT/module/module.prop" "$ROOT/module/zn_modules.txt" "$ROOT/module/customize.sh" "$ROOT/module/post-fs-data.sh" "$ROOT/module/uninstall.sh" "$STAGE/"
   cp "$ROOT/build/lib/arm64-v8a/libkpad_hyos.so" "$STAGE/lib/arm64-v8a/"
-  cp "$ROOT/build/hc/libHyperCeilerNative.so.bin" "$STAGE/system/lib64/libHyperCeilerNative.so"
   rm -f "$OUT"
   7z a -tzip "$(cygpath -w "$OUT")" "$(cygpath -w "$STAGE")\\*" >/dev/null
   echo "packaged: $OUT (module version $VERSION)"

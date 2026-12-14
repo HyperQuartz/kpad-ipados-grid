@@ -47,21 +47,6 @@ else
   STRIP="$NDKBIN/llvm-strip"
 fi
 
-HC_RAW="${HC_ENGINE_SRC:-$ROOT/build/hc/libHyperCeilerNative.v17ok.so}"
-HC_BIN="$ROOT/build/hc/libHyperCeilerNative.so.bin"
-if [ ! -f "$HC_RAW" ]; then
-  echo "engine missing: $HC_RAW (build it in third_party/HyperCeiler first)" >&2
-  exit 1
-fi
-"$STRIP" --strip-debug -o "$HC_BIN" "$HC_RAW"
-HC_SIZE="$(stat -c %s "$HC_BIN")"
-HC_MD5="$(md5sum "$HC_BIN" | cut -d' ' -f1)"
-if [ "$HC_SIZE" -lt 1000000 ]; then
-  echo "stripped engine suspiciously small: $HC_SIZE bytes" >&2
-  exit 1
-fi
-echo "engine: $HC_BIN ($HC_SIZE bytes, md5 $HC_MD5)"
-
 mkdir -p "$ROOT/build/lib/arm64-v8a"
 cd "$ROOT"
 
@@ -79,7 +64,7 @@ cd "$ROOT"
   -Wl,--gc-sections -Wl,--no-undefined
 
 "$STRIP" --strip-unneeded "$ROOT/build/lib/arm64-v8a/libkpad_hyos.so"
-echo "built: $ROOT/build/lib/arm64-v8a/libkpad_hyos.so (engine staged separately)"
+echo "built: $ROOT/build/lib/arm64-v8a/libkpad_hyos.so"
 
 if [ "$WITH_TESTS" -eq 1 ]; then
   "$CXX" \
