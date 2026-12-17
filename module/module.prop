@@ -1,6 +1,6 @@
 id=kpad_ipados_grid
 name=KPad iPadOS Grid
-version=v2.4.1
-versionCode=20401
+version=v2.5.5
+versionCode=20505
 author=local
-description=HyperOS 4 (Flutter/Rust) 桌面的纯自研 iPadOS 化（零 HyperCeiler 依赖，包体 < 400 KB）：横屏 6×5 居中收拢（cellw 131 / cellpad 131.27 / cellh 94 / iconsize 60.7 / Dock 高 87、图标 58、横屏间距 0.5625 / 圆角 22dp / 横屏最多 2 个最近应用 dockrecent=2）、竖屏 5×6 对齐 iPad mini（cellw 96 / cellpad 87.67 / cellh 130 / iconsize 58.5 / 竖屏独立 Dock 间距 pdockgap=0.36 / 高 88 / 竖屏最多 1 个最近应用 pdockrecent=1，支持 0 隐藏）；Dock 最右侧独立 App 资源库按钮（dockallapps=1）+ 禁用桌面上滑打开抽屉（nodrawerswipe=1）；隐藏抽屉上箭头、圆点 6dp 居中对齐、全 13 处标签 w600/MiSans。
+description=HyperOS 4 (Flutter/Rust) 桌面的纯自研 iPadOS 化（零 HyperCeiler 依赖，包体 < 400 KB）：横屏 6×5 对齐 iPadOS 26（cellw 127 / cellpad 143.27 / cellh 91 / iconsize 59 / 首行偏移 15 / Dock 高 93.5、图标 59、间距 0.60 / 圆角 12dp 实得 35.4dp / 底边距 11 / 最多 3 个最近应用 dockrecent=3）、竖屏 5×6 对齐 iPadOS 26（cellw 96 / cellpad 87.67 / cellh 126 / iconsize 58.5 / ptoppad 86 / 竖屏独立 Dock 间距 pdockgap=0.56 / 高 94 / 图标 58 / 底边距 11 / 容器最小高 68 / 最多 3 个最近应用 pdockrecent=3，支持 0 隐藏）；Dock 最右侧独立 App 资源库按钮（dockallapps=1）+ 禁用桌面上滑打开抽屉（nodrawerswipe=1）；隐藏抽屉上箭头、页面指示器 dotsize=14.0 / indspace=20.0 / lindh=44.0 对齐 iPadOS 26、全 13 处标签 w600/MiSans。

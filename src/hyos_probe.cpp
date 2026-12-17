@@ -2,10 +2,12 @@
 // Loaded via Zygisk Next + HyperOS Runtime API v1 inside com.miui.home.
 //
 // Applies:
-//   - Landscape 6x5 (cellw 135, cellpad 119.27, cellh 98.5, iconsize 60.7,
-//     icontop 18.9, toppad +10.8, dockicon 58.0, indspace 3.0 dp)
-//   - Portrait 4x6 aligned to iPad mini 7 (cellw 123.3, cellpad 81.07,
-//     cellh 129.5, iconsize 56.0, icontop 36.75, toppad 76.5, pdockicon 56.0 dp)
+//   - Landscape 6x5 aligned to iPadOS 26 (cellw 127.0, cellpad 143.27, cellh 91.0,
+//     iconsize 59.0, cellshift +15.0, dockicon 59.0, dockh 93.5, dockradius 12.0,
+//     dockgap 0.60, dockbottom 11.0, dockrecent 3, indspace 20.0 dp, dotsize 14.0 dp)
+//   - Portrait 5x6 aligned to iPadOS 26 (pcellw 96.0, pcellpad 87.67, pcellh 126.0,
+//     piconsize 58.5, ptoppad 86.0, pdockicon 58.0, pdockh 94.0, pdockgap 0.56,
+//     pdockbottom 11.0, pdockhmargin 30.0, pdockminh 68.0, pdockrecent 3; 4x6 via pcols=4)
 //   - Icon size: home app icons are sized by the snapshot ShortcutConfigManager
 //     takes in initConfig (launcherIconWidth/Height), the icon decoder reads
 //     the live IconConfig.iconSize, so the icon size is spliced at the
@@ -293,8 +295,8 @@ __attribute__((visibility("hidden"))) uint64_t g_pdockgap_bits = 0;
 __attribute__((visibility("hidden"))) uint64_t g_dockgap_stock_bits = 0x3fd6822c0a3d70a4ULL;
 __attribute__((visibility("hidden"))) unsigned long long g_dockgap_patches = 0;
 __attribute__((visibility("hidden"))) unsigned long long g_dockgap_hits = 0;
-__attribute__((visibility("hidden"))) int g_dockrecent_val = 2;
-__attribute__((visibility("hidden"))) int g_pdockrecent_val = 1;
+__attribute__((visibility("hidden"))) int g_dockrecent_val = 3;
+__attribute__((visibility("hidden"))) int g_pdockrecent_val = 3;
 __attribute__((visibility("hidden"))) unsigned long long g_dockrecent_patches = 0;
 __attribute__((visibility("hidden"))) unsigned long long g_dockrecent_hits = 0;
 __attribute__((visibility("hidden"))) int g_dockallapps_en = 1;
@@ -2504,11 +2506,11 @@ void install_dockheight_scale_patches(uintptr_t base, uintptr_t min_va, uintptr_
     const uint32_t pool_w1 = hdr[1];
     if ((pool_w0 & 0xFFC003FFu) != 0x91400371u || (pool_w1 & 0xFFC003FFu) != 0xfd400222u) return;
 
-    double dockh = 87.0;
+    double dockh = 93.5;
     memcpy(&dockh, &g_l_dockh_bits, sizeof(dockh));
-    double dockicon = 58.0;
+    double dockicon = 59.0;
     if (g_dockicon_en) memcpy(&dockicon, &g_dockicon_bits, sizeof(dockicon));
-    if (dockicon <= 0.0) dockicon = 58.0;
+    if (dockicon <= 0.0) dockicon = 59.0;
     const double want_scale = dockh / dockicon;
     if (want_scale <= 1.36) return;
 
@@ -2646,7 +2648,7 @@ void install_dockgap_patches(uintptr_t base, uintptr_t min_va, uintptr_t max_va)
             }
         }
     }
-    double ld = 0.5625, pd = 0.36;
+    double ld = 0.60, pd = 0.56;
     memcpy(&ld, &g_dockgap_bits, sizeof(ld));
     memcpy(&pd, &g_pdockgap_bits, sizeof(pd));
     logf("dockgap: patched %llu sites via tramp %#zx (land=%.4f port=%.4f)",
@@ -3042,7 +3044,7 @@ void install_dockradius_patch(uintptr_t base) {
         {16.0, 0x1e661001u}, {18.0, 0x1e665001u}, {20.0, 0x1e669001u}, {22.0, 0x1e66d001u},
         {24.0, 0x1e671001u}, {26.0, 0x1e675001u}, {28.0, 0x1e679001u}, {30.0, 0x1e67d001u},
     };
-    double want = 22.0;
+    double want = 12.0;
     memcpy(&want, &g_dockradius_bits, sizeof(want));
     uint32_t chosen = kOpt[0].word;
     double best = 1e9;
@@ -3080,11 +3082,15 @@ void install_dotsize_patch(uintptr_t base) {
         double dp;
         uint32_t word_d0;
     } kOpt[] = {
-        {4.0, 0x1e621000u}, {4.5, 0x1e625000u}, {5.0, 0x1e629000u},
-        {5.5, 0x1e62d000u}, {6.0, 0x1e631000u}, {6.5, 0x1e635000u},
-        {7.0, 0x1e639000u}, {7.5, 0x1e63d000u}, {8.0, 0x1e641000u},
+        {4.0, 0x1e621000u},  {4.5, 0x1e625000u},  {5.0, 0x1e629000u},
+        {5.5, 0x1e62d000u},  {6.0, 0x1e631000u},  {6.5, 0x1e635000u},
+        {7.0, 0x1e639000u},  {7.5, 0x1e63d000u},  {8.0, 0x1e641000u},
+        {9.0, 0x1e645000u},  {10.0, 0x1e649000u}, {11.0, 0x1e64d000u},
+        {12.0, 0x1e651000u}, {13.0, 0x1e655000u}, {14.0, 0x1e659000u},
+        {15.0, 0x1e65d000u}, {16.0, 0x1e661000u}, {18.0, 0x1e665000u},
+        {20.0, 0x1e669000u},
     };
-    double want = 6.0;
+    double want = 14.0;
     memcpy(&want, &g_dotsize_bits, sizeof(want));
     uint32_t chosen0 = kOpt[0].word_d0;
     double best = 1e9;
@@ -3145,6 +3151,7 @@ void install_indspace_patch(uintptr_t base) {
         {2.0, 0x1e601000u}, {3.0, 0x1e611000u}, {4.0, 0x1e621000u}, {5.0, 0x1e629000u},
         {6.0, 0x1e631000u}, {8.0, 0x1e641000u}, {10.0, 0x1e649000u},
         {12.0, 0x1e651000u}, {14.0, 0x1e659000u}, {16.0, 0x1e661000u},
+        {18.0, 0x1e665000u}, {20.0, 0x1e669000u},
     };
     double want = 0;
     memcpy(&want, &g_indspace_bits, sizeof(want));
@@ -3193,19 +3200,19 @@ void init_config_from_props() {
         g_cfg_en = 0;
         logf("dart cfg disabled by debug.kpad.padgrid=0");
     } else {
-        double cw = read_prop_double("debug.kpad.cellw", 131.0);
-        if (cw <= 0) cw = 131.0;
+        double cw = read_prop_double("debug.kpad.cellw", 127.0);
+        if (cw <= 0) cw = 127.0;
         memcpy(&g_cfg_bits, &cw, sizeof(cw));
         g_cfg_en = 1;
 
-        double pd = read_prop_double("debug.kpad.cellpad", 131.27);
-        if (pd <= 0) pd = 131.27;
+        double pd = read_prop_double("debug.kpad.cellpad", 143.27);
+        if (pd <= 0) pd = 143.27;
         memcpy(&g_cfg_pad_bits, &pd, sizeof(pd));
         g_cfg_pad_en = 1;
         logf("dart cfg cellw=%.2f cellpad=%.2f dp", cw, pd);
     }
 
-    double shift_dp = read_prop_double("debug.kpad.cellshift", 8.5);
+    double shift_dp = read_prop_double("debug.kpad.cellshift", 15.0);
     if (shift_dp > -100.0 && shift_dp < 100.0 && shift_dp != 0.0) {
         memcpy(&g_toppad_bits, &shift_dp, sizeof(shift_dp));
         g_toppad_en = 1;
@@ -3236,17 +3243,17 @@ void init_config_from_props() {
         else if (rrf[0] == '0') g_orient_noreflow_en = 1;
     }
 
-    double ch = read_prop_double("debug.kpad.cellh", 94.0);
-    if (ch <= 0) ch = 94.0;
+    double ch = read_prop_double("debug.kpad.cellh", 91.0);
+    if (ch <= 0) ch = 91.0;
     memcpy(&g_cellh_bits, &ch, sizeof(ch));
     g_cellh_en = 1;
     logf("dart grid rows=%ld cellh=%.2f dp orient_noreflow=%d", rows_val, ch, g_orient_noreflow_en);
 
-    double isz = read_prop_double("debug.kpad.iconsize", 60.7);
+    double isz = read_prop_double("debug.kpad.iconsize", 59.0);
     if (isz < 0) {
         g_icon_en = 0;
     } else {
-        if (isz == 0) isz = 60.7;
+        if (isz == 0) isz = 59.0;
         memcpy(&g_icon_bits, &isz, sizeof(isz));
         g_icon_en = 1;
     }
@@ -3262,16 +3269,16 @@ void init_config_from_props() {
         }
     }
 
-    double di = read_prop_double("debug.kpad.dockicon", 58.0);
+    double di = read_prop_double("debug.kpad.dockicon", 59.0);
     if (di < 0) {
         g_dockicon_en = 0;
     } else {
-        if (di == 0) di = 58.0;
+        if (di == 0) di = 59.0;
         memcpy(&g_dockicon_bits, &di, sizeof(di));
         g_dockicon_en = 1;
     }
     double dh = (g_dockicon_en ? di : isz) * 1.35;
-    double ldhv = read_prop_double("debug.kpad.dockh", 87.0);
+    double ldhv = read_prop_double("debug.kpad.dockh", 93.5);
     if (ldhv >= 0) {
         if (ldhv == 0) ldhv = dh;
         dh = ldhv;
@@ -3282,12 +3289,12 @@ void init_config_from_props() {
         memcpy(&g_dockh_bits, &dh, sizeof(dh));
         g_dockh_en = 1;
     }
-    double lindh = read_prop_double("debug.kpad.lindh", 36.0);
+    double lindh = read_prop_double("debug.kpad.lindh", 44.0);
     if (lindh > 0) {
         memcpy(&g_l_indh_bits, &lindh, sizeof(lindh));
         g_l_indh_en = 1;
     }
-    double db = read_prop_double("debug.kpad.dockbottom", 18.0);
+    double db = read_prop_double("debug.kpad.dockbottom", 11.0);
     if (db >= 0) {
         memcpy(&g_dock_bottom_bits, &db, sizeof(db));
         g_dock_bottom_en = 1;
@@ -3295,7 +3302,7 @@ void init_config_from_props() {
         double stock_db = 16.0;
         memcpy(&g_dock_bottom_bits, &stock_db, sizeof(stock_db));
     }
-    double pdb = read_prop_double("debug.kpad.pdockbottom", 16.0);
+    double pdb = read_prop_double("debug.kpad.pdockbottom", 11.0);
     if (pdb >= 0) {
         memcpy(&g_p_dock_bottom_bits, &pdb, sizeof(pdb));
         g_p_dock_bottom_en = 1;
@@ -3331,7 +3338,7 @@ void init_config_from_props() {
         memcpy(&g_p_cellw_bits, &pw, sizeof(pw));
         g_p_cellw_en = 1;
     }
-    double ph = read_prop_double("debug.kpad.pcellh", p5 ? 130.0 : 134.0);
+    double ph = read_prop_double("debug.kpad.pcellh", p5 ? 126.0 : 134.0);
     if (ph > 0) {
         memcpy(&g_p_cellh_bits, &ph, sizeof(ph));
         g_p_cellh_en = 1;
@@ -3351,21 +3358,21 @@ void init_config_from_props() {
         memcpy(&g_p_pad_bits, &plp, sizeof(plp));
         g_p_pad_en = 1;
     }
-    double ptp = read_prop_double("debug.kpad.ptoppad", p5 ? 84.0 : 60.0);
+    double ptp = read_prop_double("debug.kpad.ptoppad", p5 ? 86.0 : 60.0);
     if (ptp > 0) {
         memcpy(&g_p_toppad_bits, &ptp, sizeof(ptp));
         g_p_toppad_en = 1;
     }
-    double pdi = read_prop_double("debug.kpad.pdockicon", p5 ? 56.5 : 58.0);
+    double pdi = read_prop_double("debug.kpad.pdockicon", 58.0);
     if (pdi < 0) {
         g_p_dockicon_en = 0;
     } else {
-        if (pdi == 0) pdi = p5 ? 56.5 : 58.0;
+        if (pdi == 0) pdi = 58.0;
         memcpy(&g_p_dockicon_bits, &pdi, sizeof(pdi));
         g_p_dockicon_en = 1;
     }
     double pdh = (g_p_dockicon_en ? pdi : pi) * 1.35;
-    double pdhv = read_prop_double("debug.kpad.pdockh", 88.0);
+    double pdhv = read_prop_double("debug.kpad.pdockh", 94.0);
     if (pdhv >= 0) {
         if (pdhv == 0) pdhv = pdh;
         pdh = pdhv;
@@ -3380,12 +3387,12 @@ void init_config_from_props() {
         memcpy(&g_p_indh_bits, &pindh, sizeof(pindh));
         g_p_indh_en = 1;
     }
-    double phm = read_prop_double("debug.kpad.pdockhmargin", 32.0);
+    double phm = read_prop_double("debug.kpad.pdockhmargin", 30.0);
     if (phm >= 0) {
         memcpy(&g_p_dock_hmargin_bits, &phm, sizeof(phm));
         g_p_dock_hmargin_en = 1;
     }
-    double pmh = read_prop_double("debug.kpad.pdockminh", p5 ? 64.0 : 58.0);
+    double pmh = read_prop_double("debug.kpad.pdockminh", p5 ? 68.0 : 58.0);
     if (pmh > 0) {
         memcpy(&g_p_dock_minh_bits, &pmh, sizeof(pmh));
         g_p_dock_minh_en = 1;
@@ -3394,7 +3401,7 @@ void init_config_from_props() {
     logf("dart portrait: pcols=%llu cellw=%.2f cellh=%.2f icon=%.2f icontop=%.2f leftpad=%.2f toppad=%.2f pdock=%.2f(h=%.2f)",
          static_cast<unsigned long long>(g_p_cols_val), pw, ph, pi, pit, plp, ptp, pdi, pdh);
 
-    double indv = read_prop_double("debug.kpad.indspace", 6.0);
+    double indv = read_prop_double("debug.kpad.indspace", 20.0);
     if (indv > 0) {
         memcpy(&g_indspace_bits, &indv, sizeof(indv));
         g_indspace_en = 1;
@@ -3406,9 +3413,9 @@ void init_config_from_props() {
         g_hidearrow_en = 0;
     }
 
-    // Rendered Dock radius = verticalPad(14.5) + scale * baseIconRadius = 36.5 dp (~42% of 87 dp),
-    // matching iPadOS 26 concentric Dock; 30.0 dp saturates to 44.5 dp (50% full semicircle).
-    double dr = read_prop_double("debug.kpad.dockradius", 22.0);
+    // Rendered Dock radius = 16.6 + 1.5625 * 12.0 = 35.35 dp (~38.4% of 92 dp),
+    // matching iPadOS 26 concentric squircle Dock; 20.0+ dp saturates to 46.0 dp (50% full semicircle).
+    double dr = read_prop_double("debug.kpad.dockradius", 12.0);
     if (dr > 0) {
         memcpy(&g_dockradius_bits, &dr, sizeof(dr));
         g_dockradius_en = 1;
@@ -3420,25 +3427,25 @@ void init_config_from_props() {
         g_dockedge_en = 1;
     }
 
-    double dg = read_prop_double("debug.kpad.dockgap", 0.5625);
+    double dg = read_prop_double("debug.kpad.dockgap", 0.60);
     if (dg < 0) {
         g_dockgap_en = 0;
     } else {
-        if (dg == 0) dg = 0.5625;
+        if (dg == 0) dg = 0.60;
         memcpy(&g_dockgap_bits, &dg, sizeof(dg));
         g_dockgap_en = 1;
     }
-    double pdg = read_prop_double("debug.kpad.pdockgap", 0.36);
+    double pdg = read_prop_double("debug.kpad.pdockgap", 0.56);
     if (pdg < 0) {
         g_pdockgap_en = 0;
     } else {
-        if (pdg == 0) pdg = 0.36;
+        if (pdg == 0) pdg = 0.56;
         memcpy(&g_pdockgap_bits, &pdg, sizeof(pdg));
         g_pdockgap_en = 1;
     }
     logf("dockgap cfg: land=%.4f(en=%d) port=%.4f(en=%d)", dg, g_dockgap_en, pdg, g_pdockgap_en);
 
-    g_dockrecent_val = 2;
+    g_dockrecent_val = 3;
     char dr_s[PROP_VALUE_MAX] = {};
     if (__system_property_get("debug.kpad.dockrecent", dr_s) > 0) {
         char *end = nullptr;
@@ -3449,7 +3456,7 @@ void init_config_from_props() {
             else g_dockrecent_val = static_cast<int>(v);
         }
     }
-    g_pdockrecent_val = 1;
+    g_pdockrecent_val = 3;
     char pdr_s[PROP_VALUE_MAX] = {};
     if (__system_property_get("debug.kpad.pdockrecent", pdr_s) > 0) {
         char *end = nullptr;
@@ -3479,7 +3486,7 @@ void init_config_from_props() {
     }
     logf("dockallapps cfg: en=%d nodrawerswipe=%d norelay=%d", g_dockallapps_en, g_nodrawerswipe_en, g_norelay_en);
 
-    double ds = read_prop_double("debug.kpad.dotsize", 6.0);
+    double ds = read_prop_double("debug.kpad.dotsize", 14.0);
     if (ds > 0) {
         memcpy(&g_dotsize_bits, &ds, sizeof(ds));
         g_dotsize_en = 1;
@@ -4153,7 +4160,18 @@ void on_app_specialized(const ZnHyosAppSpecializeArgs *args) {
         return;
     }
     open_log_fd();
-    flog("specialized pkg=%s pid=%d\n", args->package_name, getpid());
+    char suite_en[PROP_VALUE_MAX] = {};
+    if (__system_property_get("debug.kpad.suite.en", suite_en) > 0 && suite_en[0] == '0') {
+        flog("disabled by debug.kpad.suite.en=0\n");
+        return;
+    }
+    char fver[PROP_VALUE_MAX] = {}, gver[PROP_VALUE_MAX] = {}, sver[PROP_VALUE_MAX] = {};
+    __system_property_get("debug.kpad.suite.fonts", fver);
+    __system_property_get("debug.kpad.suite.glass", gver);
+    __system_property_get("debug.kpad.suite.statusbar", sver);
+    flog("specialized pkg=%s pid=%d suite(fonts=%s glass=%s sb=%s)\n",
+         args->package_name, getpid(),
+         fver[0] ? fver : "-", gver[0] ? gver : "-", sver[0] ? sver : "-");
 
     char census_now[PROP_VALUE_MAX] = {};
     const bool census_wanted =

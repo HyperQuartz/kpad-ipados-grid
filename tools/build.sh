@@ -3,9 +3,11 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WITH_TESTS=0
+DO_PACKAGE=0
 for arg in "$@"; do
   case "$arg" in
     --with-tests) WITH_TESTS=1 ;;
+    --package) DO_PACKAGE=1 ;;
     *) echo "Unknown option: $arg" >&2; exit 1 ;;
   esac
 done
@@ -42,9 +44,13 @@ done
 if [ -x "$NDKBIN/clang++.exe" ]; then
   CXX="$NDKBIN/clang++.exe"
   STRIP="$NDKBIN/llvm-strip.exe"
+  READELF="$NDKBIN/llvm-readelf.exe"
+  NM="$NDKBIN/llvm-nm.exe"
 else
   CXX="$NDKBIN/clang++"
   STRIP="$NDKBIN/llvm-strip"
+  READELF="$NDKBIN/llvm-readelf"
+  NM="$NDKBIN/llvm-nm"
 fi
 
 mkdir -p "$ROOT/build/lib/arm64-v8a"
@@ -52,7 +58,9 @@ cd "$ROOT"
 
 "$CXX" \
   --target=aarch64-linux-android26 \
-  -shared -fPIC -O2 -std=c++17 \
+  -shared -fPIC -O3 -flto=thin -std=c++17 \
+  -fno-exceptions -fno-rtti \
+  -fvisibility=hidden -fvisibility-inlines-hidden \
   -ffunction-sections -fdata-sections \
   -Wall -Wextra \
   -I"$ROOT/src" \
@@ -61,10 +69,19 @@ cd "$ROOT"
   "$ROOT/src/dart_scanner.cpp" \
   -o "$ROOT/build/lib/arm64-v8a/libkpad_hyos.so" \
   -llog -static-libstdc++ \
-  -Wl,--gc-sections -Wl,--no-undefined
+  -Wl,--gc-sections -Wl,--icf=safe -Wl,--exclude-libs,ALL \
+  -Wl,-z,max-page-size=16384 -Wl,--version-script="$ROOT/src/exports.map" -Wl,--no-undefined
 
-"$STRIP" --strip-unneeded "$ROOT/build/lib/arm64-v8a/libkpad_hyos.so"
-echo "built: $ROOT/build/lib/arm64-v8a/libkpad_hyos.so"
+"$STRIP" --strip-all "$ROOT/build/lib/arm64-v8a/libkpad_hyos.so"
+echo "built: $ROOT/build/lib/arm64-v8a/libkpad_hyos.so ($(stat -c %s "$ROOT/build/lib/arm64-v8a/libkpad_hyos.so") bytes)"
+
+if [ -x "$NM" ]; then
+  EXPORTS="$("$NM" -D --defined-only "$ROOT/build/lib/arm64-v8a/libkpad_hyos.so" | awk '{print $NF}' | tr '\n' ',' | sed 's/,$//')"
+  [ "$EXPORTS" = "zn_module" ] || { echo "ELF export check failed: $EXPORTS" >&2; exit 1; }
+fi
+if [ -x "$READELF" ]; then
+  "$READELF" -l "$ROOT/build/lib/arm64-v8a/libkpad_hyos.so" | awk '/LOAD/ { align=$NF; if (strtonum(align) < 16384) { print "BAD ALIGN: " $0 > "/dev/stderr"; exit 1 } }'
+fi
 
 if [ "$WITH_TESTS" -eq 1 ]; then
   "$CXX" \
@@ -76,4 +93,8 @@ if [ "$WITH_TESTS" -eq 1 ]; then
     -o "$ROOT/build/test_scanner_arm64" \
     -static-libstdc++
   echo "built: $ROOT/build/test_scanner_arm64"
+fi
+
+if [ "$DO_PACKAGE" -eq 1 ]; then
+  exec bash "$ROOT/tools/package.sh"
 fi
