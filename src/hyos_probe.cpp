@@ -2,12 +2,12 @@
 // Loaded via Zygisk Next + HyperOS Runtime API v1 inside com.miui.home.
 //
 // Applies:
-//   - Landscape 6x5 aligned to iPadOS 26 (cellw 127.0, cellpad 143.27, cellh 91.0,
-//     iconsize 59.0, cellshift +15.0, dockicon 59.0, dockh 93.5, dockradius 12.0,
-//     dockgap 0.60, dockbottom 11.0, dockrecent 3, indspace 20.0 dp, dotsize 14.0 dp)
-//   - Portrait 5x6 aligned to iPadOS 26 (pcellw 96.0, pcellpad 87.67, pcellh 126.0,
-//     piconsize 58.5, ptoppad 86.0, pdockicon 58.0, pdockh 94.0, pdockgap 0.56,
-//     pdockbottom 11.0, pdockhmargin 30.0, pdockminh 68.0, pdockrecent 3; 4x6 via pcols=4)
+//   - Landscape 6x5 aligned to iPadOS 26 (cellw 127.0, cellpad 143.27, cellh 90.0,
+//     iconsize 60.0, cellshift +17.0, dockicon 60.5, dockh 95.5, dockradius 12.0,
+//     dockgap 0.58, dockbottom 6.5, dockrecent 3, lindh 47.5 dp, indspace 2.0 dp, dotsize 16.0 dp)
+//   - Portrait 5x6 aligned to iPadOS 26 (pcellw 95.5, pcellpad 88.92, pcellh 126.0,
+//     piconsize 60.0, ptoppad 86.0, pdockicon 58.0, pdockh 78.0, pdockgap 0.48,
+//     pdockbottom 4.5, pdockhmargin 15.0, pdockminh 72.0, pindh 144.0 dp, pdockrecent 3; 4x6 via pcols=4)
 //   - Icon size: home app icons are sized by the snapshot ShortcutConfigManager
 //     takes in initConfig (launcherIconWidth/Height), the icon decoder reads
 //     the live IconConfig.iconSize, so the icon size is spliced at the
@@ -15,13 +15,17 @@
 //     4 columns -> portrait piconsize), with GridConfig.dockHeightPx synced.
 //     Dock icon reads via HotSeatsConstants2._dockGridConfig are decoupled to
 //     dockicon / pdockicon. debug.kpad.iconsnap=0 disables snapshot splice.
-//   - Label typography (12.0 dp, w600 Semibold, fontFamily=MiSans)
+//   - Label typography (10.0 dp, w600 Semibold, fontFamily=MiSans)
 //   - Disables GridOccupancyController.onOrientationChanged DB reflow when rows>=5
 //     so 6x5 <-> 4x6 rotation never corrupts launcher_rotatable6x5.db.
+//   - Hides the system gesture indicator (home handle) on the Home Screen
+//     via EXTRA_FLAG_HIDE_NAV_BAR_VISUAL (0x2000) in LayoutParams::write_to_parcel
+//     (debug.kpad.hidegesture=1, set 0 to disable).
 
 #include <android/log.h>
 #include <dirent.h>
 #include <dlfcn.h>
+#include <elf.h>
 #include <fcntl.h>
 #include <link.h>
 #include <sys/mman.h>
@@ -187,6 +191,19 @@ bool clone_page_write(uintptr_t addr, const void *src, size_t len) {
 uintptr_t g_dart_island_next = 0;
 uintptr_t g_dart_island_end = 0;
 
+bool ensure_dart_island() {
+    if (g_dart_island_next) return true;
+    void *anon = mmap(nullptr, 64 * 1024, PROT_READ | PROT_WRITE | PROT_EXEC,
+                      MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (anon == MAP_FAILED) {
+        logf("dart island: mmap failed errno=%d", errno);
+        return false;
+    }
+    g_dart_island_next = reinterpret_cast<uintptr_t>(anon);
+    g_dart_island_end = g_dart_island_next + 64 * 1024;
+    return true;
+}
+
 bool dart_clone_hook(void *target, void *replacement, void **original, const char *tag) {
     if (!g_dart_island_next || g_dart_island_next + 128 > g_dart_island_end) {
         logf("dart_hook %s: no island", tag);
@@ -295,6 +312,13 @@ __attribute__((visibility("hidden"))) uint64_t g_pdockgap_bits = 0;
 __attribute__((visibility("hidden"))) uint64_t g_dockgap_stock_bits = 0x3fd6822c0a3d70a4ULL;
 __attribute__((visibility("hidden"))) unsigned long long g_dockgap_patches = 0;
 __attribute__((visibility("hidden"))) unsigned long long g_dockgap_hits = 0;
+__attribute__((visibility("hidden"))) int g_dockh_scale_en = 0;
+__attribute__((visibility("hidden"))) uint64_t g_dockh_scale_bits = 0;
+__attribute__((visibility("hidden"))) int g_p_dockh_scale_en = 0;
+__attribute__((visibility("hidden"))) uint64_t g_p_dockh_scale_bits = 0;
+__attribute__((visibility("hidden"))) uint32_t g_dockh_scale_pool_off = 0;
+__attribute__((visibility("hidden"))) unsigned long long g_dockh_scale_patches = 0;
+__attribute__((visibility("hidden"))) unsigned long long g_dockh_scale_hits = 0;
 __attribute__((visibility("hidden"))) int g_dockrecent_val = 3;
 __attribute__((visibility("hidden"))) int g_pdockrecent_val = 3;
 __attribute__((visibility("hidden"))) unsigned long long g_dockrecent_patches = 0;
@@ -425,6 +449,8 @@ __attribute__((visibility("hidden"))) void hc_snap_entry();
 __attribute__((visibility("hidden"))) void hc_dock_d0_entry();
 __attribute__((visibility("hidden"))) void hc_dock_d1_entry();
 __attribute__((visibility("hidden"))) void hc_dockgap_entry();
+__attribute__((visibility("hidden"))) void hc_dockh_scale_d1_entry();
+__attribute__((visibility("hidden"))) void hc_dockh_scale_d2_entry();
 __attribute__((visibility("hidden"))) void hc_dockrecent_entry();
 __attribute__((visibility("hidden"))) void hc_right_icon_entry();
 __attribute__((visibility("hidden"))) void hc_allapps_tap_entry();
@@ -1005,6 +1031,111 @@ __asm__(
     "8:\n"
     "  adrp x9, g_dockgap_hits\n"
     "  add x9, x9, :lo12:g_dockgap_hits\n"
+    "  ldr x10, [x9]\n"
+    "  add x10, x10, #1\n"
+    "  str x10, [x9]\n"
+    "9:\n"
+    "  ldr x9, [sp, #16]\n"
+    "  msr nzcv, x9\n"
+    "  ldp x9, x10, [sp, #0]\n"
+    "  add sp, sp, #32\n"
+    "  ret\n"
+
+    // --- Dock height scale trampolines (orientation-decoupled double in d1 or d2) ---
+    // Replaces `ldr d1/d2, [x17, #O]` (stock 1.35x) right after `bl _dockGridConfig` + iconSize load.
+    // x0 = GridConfig ([x0, #0x1b] = cols: 6 landscape, 4/5 portrait).
+    ".p2align 4\n"
+    ".global hc_dockh_scale_d1_entry\n"
+    "hc_dockh_scale_d1_entry:\n"
+    "  adrp x17, g_dockh_scale_pool_off\n"
+    "  add x17, x17, :lo12:g_dockh_scale_pool_off\n"
+    "  ldr w17, [x17]\n"
+    "  ldr d1, [x27, x17]\n"
+    "  sub sp, sp, #32\n"
+    "  stp x9, x10, [sp, #0]\n"
+    "  mrs x9, nzcv\n"
+    "  str x9, [sp, #16]\n"
+    "  cmp x0, #0x10000\n"
+    "  b.lo 9f\n"
+    "  ldur x10, [x0, #0x1b]\n"
+    "  cmp x10, #6\n"
+    "  b.eq 6f\n"
+    "  cmp x10, #4\n"
+    "  b.eq 4f\n"
+    "  cmp x10, #5\n"
+    "  b.eq 4f\n"
+    "  b 9f\n"
+    "6:\n"
+    "  adrp x9, g_dockh_scale_en\n"
+    "  add x9, x9, :lo12:g_dockh_scale_en\n"
+    "  ldr w9, [x9]\n"
+    "  cbz w9, 9f\n"
+    "  adrp x9, g_dockh_scale_bits\n"
+    "  add x9, x9, :lo12:g_dockh_scale_bits\n"
+    "  ldr d1, [x9]\n"
+    "  b 8f\n"
+    "4:\n"
+    "  adrp x9, g_p_dockh_scale_en\n"
+    "  add x9, x9, :lo12:g_p_dockh_scale_en\n"
+    "  ldr w9, [x9]\n"
+    "  cbz w9, 9f\n"
+    "  adrp x9, g_p_dockh_scale_bits\n"
+    "  add x9, x9, :lo12:g_p_dockh_scale_bits\n"
+    "  ldr d1, [x9]\n"
+    "8:\n"
+    "  adrp x9, g_dockh_scale_hits\n"
+    "  add x9, x9, :lo12:g_dockh_scale_hits\n"
+    "  ldr x10, [x9]\n"
+    "  add x10, x10, #1\n"
+    "  str x10, [x9]\n"
+    "9:\n"
+    "  ldr x9, [sp, #16]\n"
+    "  msr nzcv, x9\n"
+    "  ldp x9, x10, [sp, #0]\n"
+    "  add sp, sp, #32\n"
+    "  ret\n"
+
+    ".p2align 4\n"
+    ".global hc_dockh_scale_d2_entry\n"
+    "hc_dockh_scale_d2_entry:\n"
+    "  adrp x17, g_dockh_scale_pool_off\n"
+    "  add x17, x17, :lo12:g_dockh_scale_pool_off\n"
+    "  ldr w17, [x17]\n"
+    "  ldr d2, [x27, x17]\n"
+    "  sub sp, sp, #32\n"
+    "  stp x9, x10, [sp, #0]\n"
+    "  mrs x9, nzcv\n"
+    "  str x9, [sp, #16]\n"
+    "  cmp x0, #0x10000\n"
+    "  b.lo 9f\n"
+    "  ldur x10, [x0, #0x1b]\n"
+    "  cmp x10, #6\n"
+    "  b.eq 6f\n"
+    "  cmp x10, #4\n"
+    "  b.eq 4f\n"
+    "  cmp x10, #5\n"
+    "  b.eq 4f\n"
+    "  b 9f\n"
+    "6:\n"
+    "  adrp x9, g_dockh_scale_en\n"
+    "  add x9, x9, :lo12:g_dockh_scale_en\n"
+    "  ldr w9, [x9]\n"
+    "  cbz w9, 9f\n"
+    "  adrp x9, g_dockh_scale_bits\n"
+    "  add x9, x9, :lo12:g_dockh_scale_bits\n"
+    "  ldr d2, [x9]\n"
+    "  b 8f\n"
+    "4:\n"
+    "  adrp x9, g_p_dockh_scale_en\n"
+    "  add x9, x9, :lo12:g_p_dockh_scale_en\n"
+    "  ldr w9, [x9]\n"
+    "  cbz w9, 9f\n"
+    "  adrp x9, g_p_dockh_scale_bits\n"
+    "  add x9, x9, :lo12:g_p_dockh_scale_bits\n"
+    "  ldr d2, [x9]\n"
+    "8:\n"
+    "  adrp x9, g_dockh_scale_hits\n"
+    "  add x9, x9, :lo12:g_dockh_scale_hits\n"
     "  ldr x10, [x9]\n"
     "  add x10, x10, #1\n"
     "  str x10, [x9]\n"
@@ -1922,11 +2053,15 @@ unsigned long long g_indspace_patches = 0;
 int g_hidearrow_en = 1;
 unsigned long long g_hidearrow_patches = 0;
 
+int g_hidegesture_en = 1;
+unsigned long long g_hidegesture_hits = 0;
+unsigned long long g_hidegesture_applied = 0;
+bool g_hidegesture_installed = false;
+
 int g_dockradius_en = 0;
 int g_dockedge_en = 0;
 uint64_t g_dockradius_bits = 0;
 unsigned long long g_dockradius_patches = 0;
-unsigned long long g_dockh_scale_patches = 0;
 
 int g_dotsize_en = 0;
 uint64_t g_dotsize_bits = 0;
@@ -2500,37 +2635,64 @@ bool install_one_pdock_pool(uintptr_t base, uint32_t va, uint32_t w2, uint32_t w
 }
 
 void install_dockheight_scale_patches(uintptr_t base, uintptr_t min_va, uintptr_t max_va) {
-    if (!g_l_dockh_splice_en || !g_resolved.dock_iconh_va || min_va >= max_va) return;
+    if ((!g_l_dockh_splice_en && !g_p_dockh_splice_en) || !g_resolved.dock_iconh_va || min_va >= max_va) return;
     const uint32_t *hdr = reinterpret_cast<const uint32_t *>(base + g_resolved.dock_iconh_va);
     const uint32_t pool_w0 = hdr[0];
     const uint32_t pool_w1 = hdr[1];
     if ((pool_w0 & 0xFFC003FFu) != 0x91400371u || (pool_w1 & 0xFFC003FFu) != 0xfd400222u) return;
 
-    double dockh = 93.5;
-    memcpy(&dockh, &g_l_dockh_bits, sizeof(dockh));
-    double dockicon = 59.0;
-    if (g_dockicon_en) memcpy(&dockicon, &g_dockicon_bits, sizeof(dockicon));
-    if (dockicon <= 0.0) dockicon = 59.0;
-    const double want_scale = dockh / dockicon;
-    if (want_scale <= 1.36) return;
+    g_dockh_scale_pool_off =
+        (((pool_w0 >> 10) & 0xFFFu) << 12) + (((pool_w1 >> 10) & 0xFFFu) << 3);
 
-    static const struct {
-        double s;
-        uint32_t word;
-    } kScales[] = {
-        {1.375, 0x1e6ed000u}, {1.4375, 0x1e6ef000u}, {1.5, 0x1e6f1000u},
-        {1.5625, 0x1e6f3000u}, {1.625, 0x1e6f5000u},
-    };
-    double chosen_s = kScales[0].s;
-    uint32_t chosen_word = kScales[0].word;
-    double best = 1e9;
-    for (const auto &sc : kScales) {
-        double d = sc.s > want_scale ? sc.s - want_scale : want_scale - sc.s;
-        if (d < best) {
-            best = d;
-            chosen_s = sc.s;
-            chosen_word = sc.word;
+    double l_scale = 0.0;
+    if (g_l_dockh_splice_en) {
+        double dockh = 95.5;
+        memcpy(&dockh, &g_l_dockh_bits, sizeof(dockh));
+        double dockicon = 60.5;
+        if (g_dockicon_en) memcpy(&dockicon, &g_dockicon_bits, sizeof(dockicon));
+        else if (g_icon_en) memcpy(&dockicon, &g_icon_bits, sizeof(dockicon));
+        if (dockicon <= 0.0) dockicon = 60.5;
+        l_scale = dockh / dockicon;
+        if (l_scale > 0.5 && l_scale < 3.0) {
+            memcpy(&g_dockh_scale_bits, &l_scale, sizeof(l_scale));
+            g_dockh_scale_en = 1;
         }
+    }
+
+    double p_scale = 0.0;
+    if (g_p_dockh_splice_en) {
+        double pdockh = 78.0;
+        memcpy(&pdockh, &g_p_dockh_bits, sizeof(pdockh));
+        double pdockicon = 58.0;
+        if (g_p_dockicon_en) memcpy(&pdockicon, &g_p_dockicon_bits, sizeof(pdockicon));
+        else if (g_p_icon_en) memcpy(&pdockicon, &g_p_icon_bits, sizeof(pdockicon));
+        if (pdockicon <= 0.0) pdockicon = 58.0;
+        p_scale = pdockh / pdockicon;
+        if (p_scale > 0.5 && p_scale < 3.0) {
+            memcpy(&g_p_dockh_scale_bits, &p_scale, sizeof(p_scale));
+            g_p_dockh_scale_en = 1;
+        }
+    }
+
+    if (!g_dockh_scale_en && !g_p_dockh_scale_en) return;
+
+    const size_t hs_tramp_va = ((max_va + 15u) & ~size_t(15u)) + 96u;
+    const size_t page_end = (max_va + 0xFFFu) & ~size_t(0xFFFu);
+    if (hs_tramp_va + 32u > page_end) {
+        logf("dockh_scale: insufficient RX tail slack (%#zx > %#zx)", hs_tramp_va + 32u, page_end);
+        return;
+    }
+    uint8_t tramp[32] = {};
+    uint32_t *tw = reinterpret_cast<uint32_t *>(tramp);
+    tw[0] = 0x58000050u; // ldr x16, #8
+    tw[1] = 0xD61F0200u; // br x16
+    *reinterpret_cast<uint64_t *>(tramp + 8) = reinterpret_cast<uint64_t>(hc_dockh_scale_d1_entry);
+    tw[4] = 0x58000050u; // ldr x16, #8
+    tw[5] = 0xD61F0200u; // br x16
+    *reinterpret_cast<uint64_t *>(tramp + 24) = reinterpret_cast<uint64_t>(hc_dockh_scale_d2_entry);
+    if (!clone_page_write(base + hs_tramp_va, tramp, sizeof(tramp))) {
+        logf("dockh_scale: tramp write failed at %#zx", hs_tramp_va);
+        return;
     }
 
     if (g_resolved.dock_extras_scanned) {
@@ -2544,9 +2706,14 @@ void install_dockheight_scale_patches(uintptr_t base, uintptr_t min_va, uintptr_
                 p[-3] == 0xb846b001u &&
                 p[-2] == 0x8b1c8021u &&
                 (p[-1] & 0xFFFFFFE0u) == 0xfc417020u) {
-                const uint32_t rep = chosen_word | (p[1] & 31u);
-                if (p[1] != rep &&
-                    clone_page_write(reinterpret_cast<uintptr_t>(p + 1), &rep, sizeof(rep))) {
+                const uint32_t reg = p[1] & 31u;
+                const size_t dst = (reg == 1u) ? hs_tramp_va : (reg == 2u) ? (hs_tramp_va + 16u) : 0u;
+                if (!dst) continue;
+                const int64_t delta = (static_cast<int64_t>(dst) - static_cast<int64_t>(va + 4)) >> 2;
+                if (delta < -(1LL << 25) || delta >= (1LL << 25)) continue;
+                const uint32_t bl = 0x94000000u | (static_cast<uint32_t>(delta) & 0x03FFFFFFu);
+                if (p[1] != bl &&
+                    clone_page_write(reinterpret_cast<uintptr_t>(p + 1), &bl, sizeof(bl))) {
                     ++g_dockh_scale_patches;
                 }
             }
@@ -2561,16 +2728,21 @@ void install_dockheight_scale_patches(uintptr_t base, uintptr_t min_va, uintptr_
                 p[-3] == 0xb846b001u &&
                 p[-2] == 0x8b1c8021u &&
                 (p[-1] & 0xFFFFFFE0u) == 0xfc417020u) {
-                const uint32_t rep = chosen_word | (p[1] & 31u);
-                if (p[1] != rep &&
-                    clone_page_write(reinterpret_cast<uintptr_t>(p + 1), &rep, sizeof(rep))) {
+                const uint32_t reg = p[1] & 31u;
+                const size_t dst = (reg == 1u) ? hs_tramp_va : (reg == 2u) ? (hs_tramp_va + 16u) : 0u;
+                if (!dst) continue;
+                const int64_t delta = (static_cast<int64_t>(dst) - static_cast<int64_t>(va + 4)) >> 2;
+                if (delta < -(1LL << 25) || delta >= (1LL << 25)) continue;
+                const uint32_t bl = 0x94000000u | (static_cast<uint32_t>(delta) & 0x03FFFFFFu);
+                if (p[1] != bl &&
+                    clone_page_write(reinterpret_cast<uintptr_t>(p + 1), &bl, sizeof(bl))) {
                     ++g_dockh_scale_patches;
                 }
             }
         }
     }
-    logf("dockh_scale: patched %llu sites (scale=%.4f word=%#x)",
-         g_dockh_scale_patches, chosen_s, chosen_word);
+    logf("dockh_scale: patched %llu sites via tramp %#zx (land=%.4f port=%.4f pool=%#x)",
+         g_dockh_scale_patches, hs_tramp_va, l_scale, p_scale, g_dockh_scale_pool_off);
 }
 
 // HyperOS inlines itemWidth = iconSize + (iconSize * paddingRatio) / 2.0 for every Dock cell
@@ -3032,6 +3204,202 @@ void install_hidearrow_patch(uintptr_t base) {
     }
 }
 
+struct DynsymLookupCtx {
+    const char *lib_substr;
+    bool (*match)(const char *);
+    void *result;
+};
+
+int dynsym_phdr_cb(struct dl_phdr_info *info, size_t, void *data) {
+    auto *ctx = static_cast<DynsymLookupCtx *>(data);
+    if (!info || !info->dlpi_name || !strstr(info->dlpi_name, ctx->lib_substr)) {
+        return 0;
+    }
+    const ElfW(Dyn) *dyn = nullptr;
+    for (ElfW(Half) i = 0; i < info->dlpi_phnum; ++i) {
+        if (info->dlpi_phdr[i].p_type == PT_DYNAMIC) {
+            dyn = reinterpret_cast<const ElfW(Dyn) *>(info->dlpi_addr + info->dlpi_phdr[i].p_vaddr);
+            break;
+        }
+    }
+    if (!dyn) return 1;
+
+    const uintptr_t base = info->dlpi_addr;
+    const ElfW(Sym) *symtab = nullptr;
+    const char *strtab = nullptr;
+    size_t strsz = 0;
+    const uint32_t *hash = nullptr;
+    const uint32_t *gnu_hash = nullptr;
+
+    auto norm_ptr = [base](ElfW(Addr) val) -> uintptr_t {
+        return (val < base) ? (base + val) : val;
+    };
+
+    for (const ElfW(Dyn) *d = dyn; d->d_tag != DT_NULL; ++d) {
+        switch (d->d_tag) {
+            case DT_SYMTAB:
+                symtab = reinterpret_cast<const ElfW(Sym) *>(norm_ptr(d->d_un.d_ptr));
+                break;
+            case DT_STRTAB:
+                strtab = reinterpret_cast<const char *>(norm_ptr(d->d_un.d_ptr));
+                break;
+            case DT_STRSZ:
+                strsz = d->d_un.d_val;
+                break;
+            case DT_HASH:
+                hash = reinterpret_cast<const uint32_t *>(norm_ptr(d->d_un.d_ptr));
+                break;
+            case DT_GNU_HASH:
+                gnu_hash = reinterpret_cast<const uint32_t *>(norm_ptr(d->d_un.d_ptr));
+                break;
+            default:
+                break;
+        }
+    }
+    if (!symtab || !strtab || !strsz) return 1;
+
+    size_t nsyms = 0;
+    if (hash) {
+        nsyms = hash[1];
+    } else if (gnu_hash) {
+        const uint32_t nbuckets = gnu_hash[0];
+        const uint32_t symoffset = gnu_hash[1];
+        const uint32_t bloom_size = gnu_hash[2];
+        const uint64_t *bloom = reinterpret_cast<const uint64_t *>(gnu_hash + 4);
+        const uint32_t *buckets = reinterpret_cast<const uint32_t *>(bloom + bloom_size);
+        const uint32_t *chains = buckets + nbuckets;
+        uint32_t max_sym = 0;
+        for (uint32_t i = 0; i < nbuckets; ++i) {
+            if (buckets[i] > max_sym) max_sym = buckets[i];
+        }
+        if (max_sym >= symoffset) {
+            uint32_t idx = max_sym;
+            while ((chains[idx - symoffset] & 1u) == 0) ++idx;
+            nsyms = idx + 1;
+        }
+    }
+    if (!nsyms) return 1;
+
+    for (size_t i = 1; i < nsyms; ++i) {
+        const ElfW(Sym) &sym = symtab[i];
+        if (sym.st_shndx == SHN_UNDEF || sym.st_value == 0 || sym.st_name >= strsz) continue;
+        const char *name = strtab + sym.st_name;
+        if (ctx->match(name)) {
+            ctx->result = reinterpret_cast<void *>(base + sym.st_value);
+            return 1;
+        }
+    }
+    return 1;
+}
+
+void *find_loaded_dynsym(const char *lib_substr, bool (*match)(const char *)) {
+    DynsymLookupCtx ctx{lib_substr, match, nullptr};
+    dl_iterate_phdr(dynsym_phdr_cb, &ctx);
+    return ctx.result;
+}
+
+struct HyosOptStr {
+    uint8_t is_none;
+    uint8_t pad[7];
+    const char *ptr;
+    size_t len;
+};
+static_assert(sizeof(HyosOptStr) == 24, "HyosOptStr ABI size mismatch");
+
+using PfnLpGetType = int32_t (*)(const void *lp);
+using PfnLpAddExtraFlags = void (*)(void *lp, uint32_t flags);
+using PfnLpGetTitle = HyosOptStr (*)(const void *lp);
+using PfnLpWriteToParcel = uint64_t (*)(void *lp, void *parcel);
+
+PfnLpGetType g_fn_lp_get_type = nullptr;
+PfnLpAddExtraFlags g_fn_lp_add_extra_flags = nullptr;
+PfnLpGetTitle g_fn_lp_get_title = nullptr;
+PfnLpWriteToParcel g_orig_lp_write_to_parcel = nullptr;
+unsigned long long g_hidegesture_title_logs = 0;
+
+uint64_t hooked_lp_write_to_parcel(void *lp, void *parcel) {
+    __atomic_fetch_add(&g_hidegesture_hits, 1, __ATOMIC_RELAXED);
+    if (g_hidegesture_en && lp && g_fn_lp_get_type && g_fn_lp_add_extra_flags) {
+        if (g_fn_lp_get_type(lp) == 1) {
+            bool is_launcher = true;
+            if (g_fn_lp_get_title) {
+                const HyosOptStr title = g_fn_lp_get_title(lp);
+                if (__atomic_load_n(&g_hidegesture_title_logs, __ATOMIC_RELAXED) < 8) {
+                    const unsigned long long seq =
+                        __atomic_fetch_add(&g_hidegesture_title_logs, 1, __ATOMIC_RELAXED);
+                    if (seq < 8) {
+                        const int plen = (title.is_none == 0 && title.ptr && title.len < 256)
+                                             ? static_cast<int>(title.len)
+                                             : 0;
+                        logf("hidegesture: type=1 is_none=%u title=%.*s",
+                             static_cast<unsigned>(title.is_none), plen,
+                             plen > 0 ? title.ptr : "");
+                    }
+                }
+                is_launcher = (title.is_none == 0 && title.ptr != nullptr &&
+                               title.len > 0 && title.len < 256 &&
+                               memmem(title.ptr, title.len, "Launcher", 8) != nullptr);
+            }
+            if (is_launcher) {
+                g_fn_lp_add_extra_flags(lp, 0x2000u); // EXTRA_FLAG_HIDE_NAV_BAR_VISUAL
+                __atomic_fetch_add(&g_hidegesture_applied, 1, __ATOMIC_RELAXED);
+            }
+        }
+    }
+    return g_orig_lp_write_to_parcel(lp, parcel);
+}
+
+bool match_lp_write_to_parcel(const char *name) {
+    return strstr(name, "13WindowManager12LayoutParams") != nullptr &&
+           strstr(name, "10Parcelable15write_to_parcel") != nullptr;
+}
+
+void install_hidegesture_hook() {
+    if (g_hidegesture_installed) return;
+    char hg[PROP_VALUE_MAX] = {};
+    g_hidegesture_en = 1;
+    if (__system_property_get("debug.kpad.hidegesture", hg) > 0 && hg[0] == '0') {
+        g_hidegesture_en = 0;
+        g_hidegesture_installed = true;
+        logf("hidegesture: disabled by prop");
+        return;
+    }
+
+    auto resolve_ui_sym = [](const char *sym_name, bool (*exact)(const char *)) -> void * {
+        void *p = dlsym(RTLD_DEFAULT, sym_name);
+        if (p) return p;
+        return find_loaded_dynsym("libhyper_os_ui_public.so", exact);
+    };
+
+    g_fn_lp_get_type = reinterpret_cast<PfnLpGetType>(resolve_ui_sym(
+        "LayoutParams_get_type",
+        [](const char *n) { return strcmp(n, "LayoutParams_get_type") == 0; }));
+    g_fn_lp_add_extra_flags = reinterpret_cast<PfnLpAddExtraFlags>(resolve_ui_sym(
+        "LayoutParams_add_extra_flags",
+        [](const char *n) { return strcmp(n, "LayoutParams_add_extra_flags") == 0; }));
+    g_fn_lp_get_title = reinterpret_cast<PfnLpGetTitle>(resolve_ui_sym(
+        "LayoutParams_get_title",
+        [](const char *n) { return strcmp(n, "LayoutParams_get_title") == 0; }));
+
+    void *target = find_loaded_dynsym("libhyper_os_aidl.dylib.so", match_lp_write_to_parcel);
+    if (!target || !g_fn_lp_get_type || !g_fn_lp_add_extra_flags) {
+        logf("hidegesture: resolve failed target=%p get_type=%p add_flags=%p get_title=%p",
+             target, reinterpret_cast<void *>(g_fn_lp_get_type),
+             reinterpret_cast<void *>(g_fn_lp_add_extra_flags),
+             reinterpret_cast<void *>(g_fn_lp_get_title));
+        return;
+    }
+    if (!ensure_dart_island()) return;
+
+    void *orig = nullptr;
+    if (dart_clone_hook(target, reinterpret_cast<void *>(hooked_lp_write_to_parcel),
+                        &orig, "LayoutParams.write_to_parcel")) {
+        g_orig_lp_write_to_parcel = reinterpret_cast<PfnLpWriteToParcel>(orig);
+        g_hidegesture_installed = true;
+        logf("hidegesture: hook installed target=%p island=%p", target, orig);
+    }
+}
+
 void install_dockradius_patch(uintptr_t base) {
     if (!g_dockradius_en || !g_resolved.dock_radius_va) return;
     static const struct {
@@ -3212,7 +3580,7 @@ void init_config_from_props() {
         logf("dart cfg cellw=%.2f cellpad=%.2f dp", cw, pd);
     }
 
-    double shift_dp = read_prop_double("debug.kpad.cellshift", 15.0);
+    double shift_dp = read_prop_double("debug.kpad.cellshift", 17.0);
     if (shift_dp > -100.0 && shift_dp < 100.0 && shift_dp != 0.0) {
         memcpy(&g_toppad_bits, &shift_dp, sizeof(shift_dp));
         g_toppad_en = 1;
@@ -3243,17 +3611,17 @@ void init_config_from_props() {
         else if (rrf[0] == '0') g_orient_noreflow_en = 1;
     }
 
-    double ch = read_prop_double("debug.kpad.cellh", 91.0);
-    if (ch <= 0) ch = 91.0;
+    double ch = read_prop_double("debug.kpad.cellh", 90.0);
+    if (ch <= 0) ch = 90.0;
     memcpy(&g_cellh_bits, &ch, sizeof(ch));
     g_cellh_en = 1;
     logf("dart grid rows=%ld cellh=%.2f dp orient_noreflow=%d", rows_val, ch, g_orient_noreflow_en);
 
-    double isz = read_prop_double("debug.kpad.iconsize", 59.0);
+    double isz = read_prop_double("debug.kpad.iconsize", 60.0);
     if (isz < 0) {
         g_icon_en = 0;
     } else {
-        if (isz == 0) isz = 59.0;
+        if (isz == 0) isz = 60.0;
         memcpy(&g_icon_bits, &isz, sizeof(isz));
         g_icon_en = 1;
     }
@@ -3269,16 +3637,16 @@ void init_config_from_props() {
         }
     }
 
-    double di = read_prop_double("debug.kpad.dockicon", 59.0);
+    double di = read_prop_double("debug.kpad.dockicon", 60.5);
     if (di < 0) {
         g_dockicon_en = 0;
     } else {
-        if (di == 0) di = 59.0;
+        if (di == 0) di = 60.5;
         memcpy(&g_dockicon_bits, &di, sizeof(di));
         g_dockicon_en = 1;
     }
     double dh = (g_dockicon_en ? di : isz) * 1.35;
-    double ldhv = read_prop_double("debug.kpad.dockh", 93.5);
+    double ldhv = read_prop_double("debug.kpad.dockh", 95.5);
     if (ldhv >= 0) {
         if (ldhv == 0) ldhv = dh;
         dh = ldhv;
@@ -3289,12 +3657,12 @@ void init_config_from_props() {
         memcpy(&g_dockh_bits, &dh, sizeof(dh));
         g_dockh_en = 1;
     }
-    double lindh = read_prop_double("debug.kpad.lindh", 44.0);
+    double lindh = read_prop_double("debug.kpad.lindh", 47.5);
     if (lindh > 0) {
         memcpy(&g_l_indh_bits, &lindh, sizeof(lindh));
         g_l_indh_en = 1;
     }
-    double db = read_prop_double("debug.kpad.dockbottom", 11.0);
+    double db = read_prop_double("debug.kpad.dockbottom", 6.5);
     if (db >= 0) {
         memcpy(&g_dock_bottom_bits, &db, sizeof(db));
         g_dock_bottom_en = 1;
@@ -3302,7 +3670,7 @@ void init_config_from_props() {
         double stock_db = 16.0;
         memcpy(&g_dock_bottom_bits, &stock_db, sizeof(stock_db));
     }
-    double pdb = read_prop_double("debug.kpad.pdockbottom", 11.0);
+    double pdb = read_prop_double("debug.kpad.pdockbottom", 4.5);
     if (pdb >= 0) {
         memcpy(&g_p_dock_bottom_bits, &pdb, sizeof(pdb));
         g_p_dock_bottom_en = 1;
@@ -3333,7 +3701,7 @@ void init_config_from_props() {
 
     // Portrait geometry: 5x6 (iPad mini pure-icon) by default, or 4x6 via debug.kpad.pcols=4.
     const bool p5 = (g_p_cols_val == 5);
-    double pw = read_prop_double("debug.kpad.pcellw", p5 ? 96.0 : 138.0);
+    double pw = read_prop_double("debug.kpad.pcellw", p5 ? 95.5 : 138.0);
     if (pw > 0) {
         memcpy(&g_p_cellw_bits, &pw, sizeof(pw));
         g_p_cellw_en = 1;
@@ -3343,7 +3711,7 @@ void init_config_from_props() {
         memcpy(&g_p_cellh_bits, &ph, sizeof(ph));
         g_p_cellh_en = 1;
     }
-    double pi = read_prop_double("debug.kpad.piconsize", p5 ? 58.5 : 59.5);
+    double pi = read_prop_double("debug.kpad.piconsize", p5 ? 60.0 : 59.5);
     if (pi > 0) {
         memcpy(&g_p_icon_bits, &pi, sizeof(pi));
         g_p_icon_en = 1;
@@ -3353,7 +3721,7 @@ void init_config_from_props() {
         memcpy(&g_p_icontop_bits, &pit, sizeof(pit));
         g_p_icontop_en = 1;
     }
-    double plp = read_prop_double("debug.kpad.pcellpad", p5 ? 87.67 : 51.67);
+    double plp = read_prop_double("debug.kpad.pcellpad", p5 ? 88.92 : 51.67);
     if (plp > 0) {
         memcpy(&g_p_pad_bits, &plp, sizeof(plp));
         g_p_pad_en = 1;
@@ -3372,7 +3740,7 @@ void init_config_from_props() {
         g_p_dockicon_en = 1;
     }
     double pdh = (g_p_dockicon_en ? pdi : pi) * 1.35;
-    double pdhv = read_prop_double("debug.kpad.pdockh", 94.0);
+    double pdhv = read_prop_double("debug.kpad.pdockh", 78.0);
     if (pdhv >= 0) {
         if (pdhv == 0) pdhv = pdh;
         pdh = pdhv;
@@ -3382,17 +3750,17 @@ void init_config_from_props() {
         memcpy(&g_p_dockh_bits, &pdh, sizeof(pdh));
         g_p_dockh_en = 1;
     }
-    double pindh = read_prop_double("debug.kpad.pindh", 44.0);
+    double pindh = read_prop_double("debug.kpad.pindh", 144.0);
     if (pindh > 0) {
         memcpy(&g_p_indh_bits, &pindh, sizeof(pindh));
         g_p_indh_en = 1;
     }
-    double phm = read_prop_double("debug.kpad.pdockhmargin", 30.0);
+    double phm = read_prop_double("debug.kpad.pdockhmargin", 15.0);
     if (phm >= 0) {
         memcpy(&g_p_dock_hmargin_bits, &phm, sizeof(phm));
         g_p_dock_hmargin_en = 1;
     }
-    double pmh = read_prop_double("debug.kpad.pdockminh", p5 ? 68.0 : 58.0);
+    double pmh = read_prop_double("debug.kpad.pdockminh", p5 ? 72.0 : 58.0);
     if (pmh > 0) {
         memcpy(&g_p_dock_minh_bits, &pmh, sizeof(pmh));
         g_p_dock_minh_en = 1;
@@ -3401,7 +3769,7 @@ void init_config_from_props() {
     logf("dart portrait: pcols=%llu cellw=%.2f cellh=%.2f icon=%.2f icontop=%.2f leftpad=%.2f toppad=%.2f pdock=%.2f(h=%.2f)",
          static_cast<unsigned long long>(g_p_cols_val), pw, ph, pi, pit, plp, ptp, pdi, pdh);
 
-    double indv = read_prop_double("debug.kpad.indspace", 20.0);
+    double indv = read_prop_double("debug.kpad.indspace", 2.0);
     if (indv > 0) {
         memcpy(&g_indspace_bits, &indv, sizeof(indv));
         g_indspace_en = 1;
@@ -3413,8 +3781,8 @@ void init_config_from_props() {
         g_hidearrow_en = 0;
     }
 
-    // Rendered Dock radius = 16.6 + 1.5625 * 12.0 = 35.35 dp (~38.4% of 92 dp),
-    // matching iPadOS 26 concentric squircle Dock; 20.0+ dp saturates to 46.0 dp (50% full semicircle).
+    // Rendered Dock radius = 18.25 + 1.625 * 12.0 = 37.75 dp (37.9 dp / ~39.6% of 95.5 dp),
+    // matching iPadOS 26 concentric squircle Dock; 20.0+ dp saturates to 47.75 dp (50% full semicircle).
     double dr = read_prop_double("debug.kpad.dockradius", 12.0);
     if (dr > 0) {
         memcpy(&g_dockradius_bits, &dr, sizeof(dr));
@@ -3427,19 +3795,19 @@ void init_config_from_props() {
         g_dockedge_en = 1;
     }
 
-    double dg = read_prop_double("debug.kpad.dockgap", 0.60);
+    double dg = read_prop_double("debug.kpad.dockgap", 0.58);
     if (dg < 0) {
         g_dockgap_en = 0;
     } else {
-        if (dg == 0) dg = 0.60;
+        if (dg == 0) dg = 0.58;
         memcpy(&g_dockgap_bits, &dg, sizeof(dg));
         g_dockgap_en = 1;
     }
-    double pdg = read_prop_double("debug.kpad.pdockgap", 0.56);
+    double pdg = read_prop_double("debug.kpad.pdockgap", 0.48);
     if (pdg < 0) {
         g_pdockgap_en = 0;
     } else {
-        if (pdg == 0) pdg = 0.56;
+        if (pdg == 0) pdg = 0.48;
         memcpy(&g_pdockgap_bits, &pdg, sizeof(pdg));
         g_pdockgap_en = 1;
     }
@@ -3486,17 +3854,17 @@ void init_config_from_props() {
     }
     logf("dockallapps cfg: en=%d nodrawerswipe=%d norelay=%d", g_dockallapps_en, g_nodrawerswipe_en, g_norelay_en);
 
-    double ds = read_prop_double("debug.kpad.dotsize", 14.0);
+    double ds = read_prop_double("debug.kpad.dotsize", 16.0);
     if (ds > 0) {
         memcpy(&g_dotsize_bits, &ds, sizeof(ds));
         g_dotsize_en = 1;
     }
 
-    double lsz = read_prop_double("debug.kpad.labelsize", 12.0);
+    double lsz = read_prop_double("debug.kpad.labelsize", 10.0);
     if (lsz < 0) {
         g_labelsz_en = 0;
     } else {
-        if (lsz == 0) lsz = 12.0;
+        if (lsz == 0) lsz = 10.0;
         if (lsz < 6.0) lsz = 6.0;
         if (lsz > 20.0) lsz = 20.0;
         double scale = lsz / 14.0;
@@ -4032,16 +4400,7 @@ void install_dart_census() {
          g_resolved.get_db_orient_key_va, g_resolved.save_db_orient_va);
     init_config_from_props();
 
-    if (!g_dart_island_next) {
-        void *anon = mmap(nullptr, 64 * 1024, PROT_READ | PROT_WRITE | PROT_EXEC,
-                          MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-        if (anon == MAP_FAILED) {
-            logf("dart island: mmap failed errno=%d", errno);
-            return;
-        }
-        g_dart_island_next = reinterpret_cast<uintptr_t>(anon);
-        g_dart_island_end = g_dart_island_next + 64 * 1024;
-    }
+    if (!ensure_dart_island()) return;
 
     for (int b = 0; b < base_count; ++b) {
         if (g_snap_en && (g_icon_en || g_p_icon_en)) install_snap_splice(bases[b]);
@@ -4114,45 +4473,56 @@ void startup_worker() {
     }
     usleep(2000000);
     logf("ready profile=%s land=%llu top=%.2f(%llu/%llu) port=%llu ptop=%.2f(%llu) "
-         "labelsz=%.2f(%llu/%llu) labelwt=%llu/%llu ind=%llu hidearrow=%llu dockrad=%llu dotsize=%llu "
+         "labelsz=%.2f(%llu/%llu) labelwt=%llu/%llu ind=%llu hidearrow=%llu hidegesture=%llu/%llu "
+         "dockrad=%llu dotsize=%llu "
          "rowcol=%llu orient=%llu db_noreflow=%llu snap=%llu/%llu(%.2f) dock=%llu/%llu ldockh=%llu "
-         "scrmb=%llu pdock=%llu/%llu/%llu dockgap=%llu/%llu dockhscale=%llu dockrecent=%llu/%llu "
+         "scrmb=%llu pdock=%llu/%llu/%llu dockgap=%llu/%llu dockhscale=%llu/%llu dockrecent=%llu/%llu "
          "allapps=%llu/%llu/%llu noswipe=%llu norelay=%llu",
          g_profile_name,
          g_cfg_patches, g_toppad_last, g_toppad_hits, g_toppad_applied,
          g_p_patches, g_p_toppad_last, g_p_toppad_applied,
          g_labelsz_last, g_labelsz_hits, g_labelsz_applied,
          g_labelwt_patches, g_labelff_patches,
-         g_indspace_patches, g_hidearrow_patches, g_dockradius_patches, g_dotsize_patches,
+         g_indspace_patches, g_hidearrow_patches, g_hidegesture_applied, g_hidegesture_hits,
+         g_dockradius_patches, g_dotsize_patches,
          g_rowcol_patches, g_orient_noreflow_patches,
          g_db_noreflow_patches,
          g_snap_applied, g_snap_hits, g_snap_last,
          g_dockicon_sites, g_dockicon_hits, g_l_dockh_hits, g_screen_mb_hits,
          g_p_dockh_hits, g_p_dock_hmargin_hits, g_p_dock_minh_hits,
-         g_dockgap_patches, g_dockgap_hits, g_dockh_scale_patches,
+         g_dockgap_patches, g_dockgap_hits, g_dockh_scale_patches, g_dockh_scale_hits,
          g_dockrecent_patches, g_dockrecent_hits,
          g_dockallapps_patches, g_dockallapps_hits, g_allapps_tap_hits, g_nodrawerswipe_patches,
          g_norelay_patches);
     flog("ready profile=%s land=%llu top=%.2f(%llu/%llu) port=%llu ptop=%.2f(%llu) "
-         "labelsz=%.2f(%llu/%llu) labelwt=%llu/%llu ind=%llu hidearrow=%llu dockrad=%llu dotsize=%llu "
+         "labelsz=%.2f(%llu/%llu) labelwt=%llu/%llu ind=%llu hidearrow=%llu hidegesture=%llu/%llu "
+         "dockrad=%llu dotsize=%llu "
          "rowcol=%llu orient=%llu db_noreflow=%llu snap=%llu/%llu(%.2f) dock=%llu/%llu ldockh=%llu "
-         "scrmb=%llu pdock=%llu/%llu/%llu dockgap=%llu/%llu dockhscale=%llu dockrecent=%llu/%llu "
+         "scrmb=%llu pdock=%llu/%llu/%llu dockgap=%llu/%llu dockhscale=%llu/%llu dockrecent=%llu/%llu "
          "allapps=%llu/%llu/%llu noswipe=%llu norelay=%llu\n",
          g_profile_name,
          g_cfg_patches, g_toppad_last, g_toppad_hits, g_toppad_applied,
          g_p_patches, g_p_toppad_last, g_p_toppad_applied,
          g_labelsz_last, g_labelsz_hits, g_labelsz_applied,
          g_labelwt_patches, g_labelff_patches,
-         g_indspace_patches, g_hidearrow_patches, g_dockradius_patches, g_dotsize_patches,
+         g_indspace_patches, g_hidearrow_patches, g_hidegesture_applied, g_hidegesture_hits,
+         g_dockradius_patches, g_dotsize_patches,
          g_rowcol_patches, g_orient_noreflow_patches,
          g_db_noreflow_patches,
          g_snap_applied, g_snap_hits, g_snap_last,
          g_dockicon_sites, g_dockicon_hits, g_l_dockh_hits, g_screen_mb_hits,
          g_p_dockh_hits, g_p_dock_hmargin_hits, g_p_dock_minh_hits,
-         g_dockgap_patches, g_dockgap_hits, g_dockh_scale_patches,
+         g_dockgap_patches, g_dockgap_hits, g_dockh_scale_patches, g_dockh_scale_hits,
          g_dockrecent_patches, g_dockrecent_hits,
          g_dockallapps_patches, g_dockallapps_hits, g_allapps_tap_hits, g_nodrawerswipe_patches,
          g_norelay_patches);
+}
+
+static bool prop_is_zero(const char *dbg, const char *persist) {
+    char v[PROP_VALUE_MAX] = {};
+    if (__system_property_get(dbg, v) > 0) return v[0] == '0';
+    if (persist && __system_property_get(persist, v) > 0) return v[0] == '0';
+    return false;
 }
 
 void on_app_specialized(const ZnHyosAppSpecializeArgs *args) {
@@ -4160,18 +4530,30 @@ void on_app_specialized(const ZnHyosAppSpecializeArgs *args) {
         return;
     }
     open_log_fd();
-    char suite_en[PROP_VALUE_MAX] = {};
-    if (__system_property_get("debug.kpad.suite.en", suite_en) > 0 && suite_en[0] == '0') {
-        flog("disabled by debug.kpad.suite.en=0\n");
+    if (prop_is_zero("debug.kpad.suite.en", "persist.kpad.suite.en")) {
+        flog("disabled by debug/persist.kpad.suite.en=0\n");
         return;
     }
-    char fver[PROP_VALUE_MAX] = {}, gver[PROP_VALUE_MAX] = {}, sver[PROP_VALUE_MAX] = {};
+    if (prop_is_zero("debug.kpad.grid.en", "persist.kpad.grid.en")) {
+        flog("disabled by debug/persist.kpad.grid.en=0\n");
+        return;
+    }
+    char fver[PROP_VALUE_MAX] = {}, fready[PROP_VALUE_MAX] = {};
+    char gver[PROP_VALUE_MAX] = {}, sver[PROP_VALUE_MAX] = {}, wver[PROP_VALUE_MAX] = {};
     __system_property_get("debug.kpad.suite.fonts", fver);
+    __system_property_get("debug.kpad.fonts.ready", fready);
     __system_property_get("debug.kpad.suite.glass", gver);
     __system_property_get("debug.kpad.suite.statusbar", sver);
-    flog("specialized pkg=%s pid=%d suite(fonts=%s glass=%s sb=%s)\n",
+    __system_property_get("debug.kpad.suite.wallpaper", wver);
+    flog("specialized pkg=%s pid=%d suite(fonts=%s[%s] glass=%s sb=%s wp=%s)\n",
          args->package_name, getpid(),
-         fver[0] ? fver : "-", gver[0] ? gver : "-", sver[0] ? sver : "-");
+         fver[0] ? fver : "-", fready[0] ? fready : "0",
+         gver[0] ? gver : "-", sver[0] ? sver : "-", wver[0] ? wver : "-");
+    logf("suite(fonts=%s[%s] glass=%s sb=%s wp=%s)",
+         fver[0] ? fver : "-", fready[0] ? fready : "0",
+         gver[0] ? gver : "-", sver[0] ? sver : "-", wver[0] ? wver : "-");
+
+    install_hidegesture_hook();
 
     char census_now[PROP_VALUE_MAX] = {};
     const bool census_wanted =

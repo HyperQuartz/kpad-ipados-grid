@@ -58,8 +58,10 @@ cd "$ROOT"
 
 "$CXX" \
   --target=aarch64-linux-android26 \
-  -shared -fPIC -O3 -flto=thin -std=c++17 \
+  -shared -fPIC -O3 -flto -std=c++17 \
   -fno-exceptions -fno-rtti \
+  -fomit-frame-pointer -fno-unwind-tables -fno-asynchronous-unwind-tables \
+  -fmerge-all-constants \
   -fvisibility=hidden -fvisibility-inlines-hidden \
   -ffunction-sections -fdata-sections \
   -Wall -Wextra \
@@ -69,10 +71,12 @@ cd "$ROOT"
   "$ROOT/src/dart_scanner.cpp" \
   -o "$ROOT/build/lib/arm64-v8a/libkpad_hyos.so" \
   -llog -static-libstdc++ \
+  -Wl,--lto-O3 -Wl,-O2 -Wl,--as-needed \
   -Wl,--gc-sections -Wl,--icf=safe -Wl,--exclude-libs,ALL \
+  -Wl,-z,relro -Wl,-z,now -Wl,--pack-dyn-relocs=android -Wl,--build-id=none \
   -Wl,-z,max-page-size=16384 -Wl,--version-script="$ROOT/src/exports.map" -Wl,--no-undefined
 
-"$STRIP" --strip-all "$ROOT/build/lib/arm64-v8a/libkpad_hyos.so"
+"$STRIP" --strip-all --remove-section=.comment "$ROOT/build/lib/arm64-v8a/libkpad_hyos.so"
 echo "built: $ROOT/build/lib/arm64-v8a/libkpad_hyos.so ($(stat -c %s "$ROOT/build/lib/arm64-v8a/libkpad_hyos.so") bytes)"
 
 if [ -x "$NM" ]; then

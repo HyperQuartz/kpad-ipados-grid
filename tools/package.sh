@@ -35,7 +35,7 @@ files = [
     ("lib/arm64-v8a/libkpad_hyos.so", root / "build" / "lib" / "arm64-v8a" / "libkpad_hyos.so", 0o644),
 ]
 
-with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
     for rel, src, mode in files:
         if not src.is_file():
             raise SystemExit(f"missing required file: {src}")

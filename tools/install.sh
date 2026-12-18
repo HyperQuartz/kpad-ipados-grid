@@ -5,7 +5,7 @@ set -euo pipefail
 REPO="HyperQuartz/kpad-ipados-grid"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PROP_VER="$(sed -n 's/^version=//p' "$ROOT/module/module.prop" 2>/dev/null | head -n 1 || true)"
-TAG="${KPAD_TAG:-${PROP_VER:-v2.5.5}}"
+TAG="${KPAD_TAG:-${PROP_VER:-v2.5.6}}"
 NO_REBOOT=0
 
 for arg in "$@"; do

@@ -840,7 +840,25 @@ stur d0,[x29,#-0x58]                                             ← 第 4 条�
   - 因此默认 `debug.kpad.dockradius = 22.0 dp` 时，实际渲染圆角为 `14.5 + 22.0 = 36.5 dp`（占 `87 dp` Dock 高度的 **`42.0%`**），精确对齐 iPadOS 26 同心胶囊；若设为单条 `fmov` 上限 `30.0 dp`，实际得 `44.5 dp > 43.5 dp`，已直接钳位为 `50%` 纯半圆。
   - `v1.7.0` 移除 `v1.6.7` 中冗余的 16 字节 trampoline 分支，`dockradius` 收敛回 `22.0 dp` 默认值与单条 4 字节 `fmov d1` 补丁。
 
+### 29. 桌面独立隐藏系统手势指示器（`EXTRA_FLAG_HIDE_NAV_BAR_VISUAL`，v2.5.6，2026-12-18）
 
-
-
-
+- **框架与 SystemUI 原生通路**：
+  - `android.view.MiuiWindowManager.LayoutParams.EXTRA_FLAG_HIDE_NAV_BAR_VISUAL = 0x2000`（`8192`）。
+  - `miui-services.jar` 中 `DisplayPolicyStubImpl.getExtraNavigationBarAppearance(winCandidate, navColorWin)` 检查 `(winCandidate.mAttrs.extraFlags & 0x2000) != 0` 并置位 `appearance |= 0x1000`（`4096`），WMS 侧无额外权限拦截。
+  - `MiuiSystemUI.apk` 中 `HomeHandleVisibilityController.onSystemBarAttributesChanged()` 监听 `(appearance & 0x1000) != 0`，调用 `updateHomeHandleTransparent(true)` 执行原生 Folme 渐隐（100 ms → `INVISIBLE`），切换至任意 App 时自动置 `false` 并渐显（200 ms → `VISIBLE`），且横竖屏旋转（`reEvaluate()`）、锁屏、下拉控制中心均由框架与 SystemUI 自动协调。
+- **桌面侧零偏移硬编码注入**：
+  - `com.miui.home` 通过 `/system_ext/lib64/libhyper_os_aidl.dylib.so` 的 `LayoutParams::write_to_parcel`（由 `BpWindowSession::addToDisplayAsUser` / `relayout` / `relayout2` 经 `serialize_option` 调用）向 WMS 提交窗口参数。
+  - 通过 `dl_iterate_phdr` 动态解析 `libhyper_os_aidl.dylib.so` 的 `LayoutParams::write_to_parcel` 与 `libhyper_os_ui_public.so` 的未修饰 C ABI 辅助函数 `LayoutParams_get_type`、`LayoutParams_get_title`、`LayoutParams_add_extra_flags`（不硬编码结构体字段偏移）。
+  - 在 `on_app_specialized` 同步挂钩（复用页克隆跳板 `dart_clone_hook`），仅当 `type == 1`（`TYPE_BASE_APPLICATION`）且窗口标题含 `"Launcher"` 时调用 `LayoutParams_add_extra_flags(lp, 0x2000)`（可通过 `debug.kpad.hidegesture=0` 关闭）。
+- **隐藏手势条后的 Dock 位置与高度对齐（v2.5.6，2026-12-18，`3008×1880 @ 450dpi` / `1880×3008`）**：
+  - 默认值调整为 `dockh=95.5 dp`（`dockicon=59.0 dp` 不变）、`pdockh=78.0 dp`（`pdockicon=58.0 dp`）；`install_dockheight_scale_patches()` 改为与 `install_dockgap_patches()` 同款的横竖屏分流跳板（`hc_dockh_scale_d1_entry` / `hc_dockh_scale_d2_entry`，按 `GridConfig` 列数区分 `6` 横屏 `95.5/59.0 ≈ 1.6186` 与 `4/5` 竖屏 `78.0/58.0 ≈ 1.3448`），不再受 `fmov` 立即数档位限制或单值撑高竖屏容器；`dockbottom=6.5 dp`、`pdockbottom=5.5 dp`；`dockradius=12.0 dp` 实得 `37.9 dp`（Dock 高的 `39.6%`，仍处于 iPadOS 26 同心圆角 `35%–42%` 范围）。
+  - **横屏实测（`3008×1880`，`cellh=90.0 / cellshift=17.0 / dockh=95.5 / dockbottom=6.5`）**：Row 1 顶 `185–186 px`（`9.84%–9.89% H`，参考 `10.03% H`），Row 5 底 `1386–1387 px`（`73.72%–73.78% H`，参考 `73.95% H`），Col 1/6 外边距 `510 / 508 px`（`16.95% / 16.89% W`，参考 `16.89% / 16.80% W`），主屏/Dock 图标 `168–169 px`（`8.94%–8.99% H`）；Dock 玻璃 `y=1590..1858`（`84.57%..98.83% H`，总高 `269 px = 14.31% H`），底边距 `22 px`（`1.17% H`，参考 `1.05%–1.20% H`）。
+  - **竖屏实测（`1880×3008`，`pcellw=95.5 / pcellpad=88.92 / piconsize=59.0 / pdockh=78.0 / pdockhmargin=18.0 / pdockminh=72.0 / pdockbottom=5.5`）**：Row 1 顶 `344 px`（`11.44% H`，参考 `11.52% H`），Row 6 底 `2319 px`（`77.09% H`，参考 `77.44%–77.54% H`），Col 1/5 外边距对称 `308 px`（`16.38% W`），图标 `168 px`（`8.94% W`）；Dock 玻璃 `y=2779..2983`（`92.39%..99.17% H`，高 `204 px = 6.78% H`，底边距从 `50 px` 降至 `25 px = 0.83% H`，对齐 iPadOS 26 参考 `0.68%–0.78% H`）；11 图标 + App 资源库按钮完整显示、无裁切。
+  - **功能与回归**：`/data/user_de/0/com.miui.home/kpad_hyos.log` 命中 `dockhscale=6/25`、`pdock=5/11/0`、`dockgap=16/136`、`hidegesture=4/21`；横竖屏切换后 `com.miui.home`（PID 3956）稳定存活、无 crash。
+- **页面指示器、Dock 饱满度、主屏图标与标签字号总对齐（v2.5.6 最终实测，2026-12-18）**：
+  - **页面指示器定位与尺寸**：`Workspace._createIndicator` 读取的 `padIndicatorSpacing`（`indspace`）实为 `EdgeInsets.only(top: ...)`，将指示器从容器顶部下推，因此 `center_y = Dock_top - (indh - indspace)/2`。调整 `indspace=2.0 dp`、`lindh=47.5 dp`、`pindh=144.0 dp`、`dotsize=16.0 dp` 后，横屏圆点中心实测 `1522.0 px`（**`80.96% H`**，iPadOS 26 参考 `80.97% H`）、竖屏 `2567.0 px`（**`85.34% H`**，参考 `84.95% H`），单点垂直 FWHM `19 px`、中心距 `45.5–46.0 px`（参考 `~18.3–19.7 px` / `44.8 px`）。
+  - **主屏网格、图标、Dock 与标签字号**：`iconsize=piconsize=60.0 dp`（横屏 `171–173 px = 9.10%–9.20% H`，竖屏 `170–171 px = 9.04% W`，圆角 `26%–28%`；横屏外边距 `16.89% / 16.86% W`、竖屏 `16.33% / 16.38% W`）；`dockicon=60.5 dp`、`dockgap=0.58`（横屏 Dock 图标 `173 px = 9.20% H`，上下留白 `48 px`，底边距 `22 px = 1.17% H`）；`pdockgap=0.48`、`pdockhmargin=15.0 dp`、`pdockbottom=4.5 dp`（竖屏 12 图标下 Dock 图标 `120 px = 6.38% W`、高 `201 px = 6.68% H`、底边距 `25 px = 0.83% H`，9 图标冷启 `162 px`、底边距 `19 px = 0.63% H`）；`labelsize=10.0 dp`（汉字实高 `26 px = 1.38% H` 横 / `27 px = 0.90% H` 竖，对齐参考 `1.35% H` / `0.88% H`）。
+  - **真机验证（PID 24678）**：`kpad_hyos.log` 与 logcat 命中 `snap=2/2(60.00)`、`dockhscale=6/9`、`dockgap=16/76`、`labelsz=10.00(38/38)`、`dotsize=4`、`ind=1`、`hidegesture=6/14`。
+- **编译优化与 HyperQuartz 全家桶联动加强（v2.5.6，PID 28817）**：
+  - `tools/build.sh` 升级至 Full LTO（`-flto -Wl,--lto-O3 -Wl,-O2`）、`-fomit-frame-pointer -fno-unwind-tables -fno-asynchronous-unwind-tables -fmerge-all-constants`、`-Wl,--pack-dyn-relocs=android -Wl,-z,relro,-z,now -Wl,--build-id=none` 及 `--remove-section=.comment`，`libkpad_hyos.so` 从 `200,216 B` 降至 **`190,648 B`**（`-4.8%`），`tools/package.sh` 使用 `compresslevel=9` 打出 **`195,569 B`** 模块包，`dart census` 冷启命中缓存耗时 `5.20 ms`。
+  - `post-fs-data.sh` 与 `on_app_specialized` 统一支持 `debug/persist.kpad.suite.en` 与 `debug/persist.kpad.grid.en` 开关，广播 `debug.kpad.suite.grid` 及 `debug.kpad.grid.{layout,dock_radius,dock_h,pdock_h,dock_bottom,pdock_bottom,hidegesture}` 完整联动契约，并记录全部 4 个同系模块版本（`fonts=v2.4.1[1] glass=v2.6.1 sb=v2.5.1 wp=v2.1.0`）。
